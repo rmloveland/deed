@@ -1,0 +1,674 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use utf8;
+
+package DiredMM::Util {
+    use strict;
+    use warnings;
+    use Exporter 'import';
+    use Cwd qw(abs_path getcwd);
+    use File::Spec;
+
+    our @EXPORT_OK = qw(
+      clamp
+      visible_width
+      shorten
+      join_path
+      parent_dir
+      basename
+      fmt_error
+    );
+
+    sub clamp {
+        my ( $x, $lo, $hi ) = @_;
+        return $lo if $x < $lo;
+        return $hi if $x > $hi;
+        return $x;
+    }
+
+    sub visible_width {
+        my ($s) = @_;
+        $s = '' unless defined $s;
+        $s =~ s/\e\[[0-9;]*[A-Za-z]//g;
+        return length $s;
+    }
+
+    sub shorten {
+        my ( $s, $max ) = @_;
+        $s = '' unless defined $s;
+        return $s if length($s) <= $max;
+        return substr( $s, 0, $max - 1 ) . '…' if $max >= 1;
+        return '';
+    }
+
+    sub join_path {
+        return File::Spec->catfile(@_);
+    }
+
+    sub parent_dir {
+        my ($dir) = @_;
+        my $parent = File::Spec->catdir( $dir, File::Spec->updir );
+        my $abs    = abs_path($parent);
+        return defined($abs) ? $abs : $dir;
+    }
+
+    sub basename {
+        my ($path) = @_;
+        my ( undef, undef, $file ) = File::Spec->splitpath($path);
+        return $file;
+    }
+
+    sub fmt_error {
+        my ($s) = @_;
+        $s //= 'unknown error';
+        $s =~ s/\s+/ /g;
+        return $s;
+    }
+}
+
+package DiredMM::Entry {
+    use strict;
+    use warnings;
+
+    sub new {
+        my ( $class, %args ) = @_;
+        return bless {
+            name      => $args{name},
+            path      => $args{path},
+            is_dir    => $args{is_dir} ? 1 : 0,
+            is_link   => $args{is_link} ? 1 : 0,
+            size      => $args{size},
+            mode      => $args{mode},
+            marked    => $args{marked} ? 1 : 0,
+            del_flag  => $args{del_flag} ? 1 : 0,
+        }, $class;
+    }
+
+    sub name     { $_[0]->{name} }
+    sub path     { $_[0]->{path} }
+    sub is_dir   { $_[0]->{is_dir} }
+    sub is_link  { $_[0]->{is_link} }
+    sub size     { $_[0]->{size} }
+    sub mode     { $_[0]->{mode} }
+    sub marked   { $_[0]->{marked} }
+    sub del_flag { $_[0]->{del_flag} }
+
+    sub set_marked   { $_[0]->{marked}   = $_[1] ? 1 : 0 }
+    sub set_del_flag { $_[0]->{del_flag} = $_[1] ? 1 : 0 }
+}
+
+package DiredMM::FS {
+    use strict;
+    use warnings;
+    use File::Copy qw(copy);
+    use File::Spec;
+
+    sub list_dir {
+        my ($dir) = @_;
+        opendir my $dh, $dir or die "opendir($dir): $!";
+        my @names = readdir $dh;
+        closedir $dh;
+
+        @names = grep { $_ ne '.' && $_ ne '..' } @names;
+
+        my @entries;
+        for my $name (@names) {
+            my $path = DiredMM::Util::join_path( $dir, $name );
+            my @l    = lstat($path);
+            push @entries,
+              DiredMM::Entry->new(
+                name    => $name,
+                path    => $path,
+                is_dir  => -d _,
+                is_link => -l _,
+                size    => $l[7],
+                mode    => $l[2],
+              );
+        }
+
+        @entries = sort {
+               ( $b->name eq '..' ) <=> ( $a->name eq '..' )
+            || $b->is_dir <=> $a->is_dir
+            || lc( $a->name ) cmp lc( $b->name )
+            || $a->name cmp $b->name
+        } @entries;
+
+        return \@entries;
+    }
+
+    sub copy_path {
+        my ( $src, $dest_dir ) = @_;
+        die "destination is not a directory" unless -d $dest_dir;
+        my ( undef, undef, $base ) = File::Spec->splitpath($src);
+        my $dest = File::Spec->catfile( $dest_dir, $base );
+
+        if ( -d $src ) {
+            die "directory copy not yet supported";
+        }
+
+        copy( $src, $dest ) or die "copy($src, $dest): $!";
+        return $dest;
+    }
+
+    sub delete_path {
+        my ($path) = @_;
+        if ( -d $path && !-l $path ) {
+            rmdir($path) or die "rmdir($path): $!";
+        }
+        else {
+            unlink($path) or die "unlink($path): $!";
+        }
+        return 1;
+    }
+}
+
+package DiredMM::Model {
+    use strict;
+    use warnings;
+    use Cwd qw(abs_path getcwd);
+
+    sub new {
+        my ( $class, %args ) = @_;
+        my $cwd = $args{cwd} // getcwd();
+        $cwd = abs_path($cwd) // $cwd;
+        my $self = bless {
+            cwd          => $cwd,
+            entries      => [],
+            cursor       => 0,
+            top          => 0,
+            screen_rows  => 24,
+            message      => '',
+            last_error   => '',
+        }, $class;
+        $self->reload;
+        return $self;
+    }
+
+    sub cwd         { $_[0]->{cwd} }
+    sub entries     { $_[0]->{entries} }
+    sub cursor      { $_[0]->{cursor} }
+    sub top         { $_[0]->{top} }
+    sub screen_rows { $_[0]->{screen_rows} }
+    sub message     { $_[0]->{message} }
+
+    sub set_screen_rows {
+        my ( $self, $rows ) = @_;
+        $self->{screen_rows} = $rows;
+        $self->_fix_scroll;
+    }
+
+    sub set_message {
+        my ( $self, $msg ) = @_;
+        $self->{message} = $msg // '';
+    }
+
+    sub clear_message {
+        my ($self) = @_;
+        $self->{message} = '';
+    }
+
+    sub current_entry {
+        my ($self) = @_;
+        return undef unless @{ $self->{entries} };
+        return $self->{entries}[ $self->{cursor} ];
+    }
+
+    sub reload {
+        my ($self) = @_;
+        my $old_name = eval { $self->current_entry ? $self->current_entry->name : undef };
+        my %old_state = map {
+            $_->name => {
+                marked   => $_->marked,
+                del_flag => $_->del_flag,
+            }
+        } @{ $self->{entries} };
+        my $entries = DiredMM::FS::list_dir( $self->{cwd} );
+
+        for my $e (@$entries) {
+            my $state = $old_state{ $e->name } or next;
+            $e->set_marked( $state->{marked} );
+            $e->set_del_flag( $state->{del_flag} );
+        }
+
+        $self->{entries} = $entries;
+
+        if ( defined $old_name ) {
+            my $i = 0;
+            for my $e (@$entries) {
+                if ( $e->name eq $old_name ) {
+                    $self->{cursor} = $i;
+                    last;
+                }
+                $i++;
+            }
+        }
+
+        $self->{cursor} = DiredMM::Util::clamp( $self->{cursor}, 0, @$entries ? $#$entries : 0 );
+        $self->_fix_scroll;
+        return 1;
+    }
+
+    sub move_up {
+        my ($self) = @_;
+        return unless @{ $self->{entries} };
+        $self->{cursor}-- if $self->{cursor} > 0;
+        $self->_fix_scroll;
+    }
+
+    sub move_down {
+        my ($self) = @_;
+        return unless @{ $self->{entries} };
+        $self->{cursor}++ if $self->{cursor} < $#{ $self->{entries} };
+        $self->_fix_scroll;
+    }
+
+    sub page_up {
+        my ($self) = @_;
+        my $step = $self->_body_rows;
+        $self->{cursor} -= $step;
+        $self->{cursor} = 0 if $self->{cursor} < 0;
+        $self->_fix_scroll;
+    }
+
+    sub page_down {
+        my ($self) = @_;
+        my $step = $self->_body_rows;
+        my $max  = $#{ $self->{entries} };
+        $self->{cursor} += $step;
+        $self->{cursor} = $max if $self->{cursor} > $max;
+        $self->_fix_scroll;
+    }
+
+    sub goto_parent {
+        my ($self) = @_;
+        my $child = DiredMM::Util::basename( $self->{cwd} );
+        my $par   = DiredMM::Util::parent_dir( $self->{cwd} );
+        return if $par eq $self->{cwd};
+        $self->{cwd} = $par;
+        $self->reload;
+        my $i = 0;
+        for my $e ( @{ $self->{entries} } ) {
+            if ( $e->name eq $child ) {
+                $self->{cursor} = $i;
+                last;
+            }
+            $i++;
+        }
+        $self->_fix_scroll;
+    }
+
+    sub enter_current {
+        my ($self) = @_;
+        my $e = $self->current_entry or return ( 'none', undef );
+        if ( $e->is_dir ) {
+            $self->{cwd} = $e->path;
+            $self->{cursor} = 0;
+            $self->{top}    = 0;
+            $self->reload;
+            return ( 'dir', $e->path );
+        }
+        return ( 'file', $e->path );
+    }
+
+    sub mark_current {
+        my ($self) = @_;
+        my $e = $self->current_entry or return;
+        $e->set_marked(1);
+        $e->set_del_flag(0);
+    }
+
+    sub unmark_current {
+        my ($self) = @_;
+        my $e = $self->current_entry or return;
+        $e->set_marked(0);
+        $e->set_del_flag(0);
+    }
+
+    sub flag_delete_current {
+        my ($self) = @_;
+        my $e = $self->current_entry or return;
+        $e->set_del_flag(1);
+        $e->set_marked(0);
+    }
+
+    sub marked_entries {
+        my ($self) = @_;
+        return [ grep { $_->marked } @{ $self->{entries} } ];
+    }
+
+    sub delete_flagged_entries {
+        my ($self) = @_;
+        my @flagged = grep { $_->del_flag } @{ $self->{entries} };
+        my @deleted;
+        for my $e (@flagged) {
+            DiredMM::FS::delete_path( $e->path );
+            push @deleted, $e->path;
+        }
+        $self->reload;
+        return \@deleted;
+    }
+
+    sub copy_marked_or_current_to {
+        my ( $self, $dest_dir ) = @_;
+        my @src = grep { $_->marked } @{ $self->{entries} };
+        @src = ( $self->current_entry ) unless @src;
+        my @copied;
+        for my $e (@src) {
+            push @copied, DiredMM::FS::copy_path( $e->path, $dest_dir );
+        }
+        $self->reload;
+        return \@copied;
+    }
+
+    sub _body_rows {
+        my ($self) = @_;
+        my $rows = $self->{screen_rows} - 2;
+        return $rows > 1 ? $rows : 1;
+    }
+
+    sub _fix_scroll {
+        my ($self) = @_;
+        my $body = $self->_body_rows;
+        my $max_top = @{ $self->{entries} } > $body ? @{ $self->{entries} } - $body : 0;
+
+        if ( $self->{cursor} < $self->{top} ) {
+            $self->{top} = $self->{cursor};
+        }
+        elsif ( $self->{cursor} >= $self->{top} + $body ) {
+            $self->{top} = $self->{cursor} - $body + 1;
+        }
+
+        $self->{top} = DiredMM::Util::clamp( $self->{top}, 0, $max_top );
+    }
+}
+
+package DiredMM::View {
+    use strict;
+    use warnings;
+
+    sub new {
+        my ( $class, %args ) = @_;
+        return bless {}, $class;
+    }
+
+    sub render {
+        my ( $self, $model, %args ) = @_;
+        my $cols = $args{cols} // 80;
+        my $rows = $args{rows} // 24;
+        my $body_rows = $rows - 2;
+        $body_rows = 1 if $body_rows < 1;
+
+        my $out = '';
+        $out .= "\e[?25l";     # hide cursor
+        $out .= "\e[H\e[2J";   # home + clear
+
+        my $title = 'dired--  ' . $model->cwd;
+        $out .= _line( $title, $cols ) . "\n";
+
+        my $entries = $model->entries;
+        my $top     = $model->top;
+        my $cur     = $model->cursor;
+
+        for my $row ( 0 .. $body_rows - 1 ) {
+            my $idx = $top + $row;
+            if ( $idx <= $#$entries ) {
+                my $e = $entries->[$idx];
+                my $mark = $e->del_flag ? 'D' : $e->marked ? '*' : ' ';
+                my $type = $e->is_dir   ? '/' : ' ';
+                my $name = $e->name . $type;
+                my $line = sprintf( "%s %s", $mark, $name );
+                $line = DiredMM::Util::shorten( $line, $cols );
+                if ( $idx == $cur ) {
+                    $out .= "\e[7m" . _line( $line, $cols ) . "\e[0m\n";
+                }
+                else {
+                    $out .= _line( $line, $cols ) . "\n";
+                }
+            }
+            else {
+                $out .= _line( '', $cols ) . "\n";
+            }
+        }
+
+        my $msg = $model->message // '';
+        $out .= _line( $msg, $cols );
+        $out .= "\e[H";
+        return $out;
+    }
+
+    sub _line {
+        my ( $s, $cols ) = @_;
+        $s = '' unless defined $s;
+        my $w = DiredMM::Util::visible_width($s);
+        if ( $w < $cols ) {
+            return $s . ( ' ' x ( $cols - $w ) );
+        }
+        return DiredMM::Util::shorten( $s, $cols );
+    }
+}
+
+package DiredMM::Input {
+    use strict;
+    use warnings;
+    use Term::ReadKey;
+
+    sub read_key {
+        my $k = ReadKey(0);
+        return undef unless defined $k;
+
+        return 'enter'     if $k eq "\r" || $k eq "\n";
+        return 'backspace' if $k eq "\x7f" || $k eq "\x08";
+        return 'pageup'    if $k eq "\e[5~";
+        return 'pagedown'  if $k eq "\e[6~";
+
+        if ( $k eq "\e" ) {
+            my $n1 = ReadKey(-1);
+            return 'esc' unless defined $n1;
+            if ( $n1 eq '[' ) {
+                my $n2 = ReadKey(0);
+                return 'up'    if $n2 eq 'A';
+                return 'down'  if $n2 eq 'B';
+                return 'right' if $n2 eq 'C';
+                return 'left'  if $n2 eq 'D';
+                if ( $n2 =~ /[0-9]/ ) {
+                    my $n3 = ReadKey(0);
+                    return 'pageup'   if $n2 eq '5' && $n3 eq '~';
+                    return 'pagedown' if $n2 eq '6' && $n3 eq '~';
+                    return 'delete'   if $n2 eq '3' && $n3 eq '~';
+                }
+            }
+            return 'esc';
+        }
+
+        return $k;
+    }
+
+    sub prompt_line {
+        my ( $prompt, %args ) = @_;
+        my $default = $args{default} // '';
+        ReadMode('restore');
+        print "\e[?25h";
+        print "\n$prompt";
+        print " [$default]" if length $default;
+        print ": ";
+        my $line = <STDIN>;
+        chomp $line if defined $line;
+        $line = $default if defined($line) && $line eq '' && length($default);
+        ReadMode('raw');
+        return $line;
+    }
+
+    sub prompt_yes_no {
+        my ($prompt) = @_;
+        ReadMode('restore');
+        print "\e[?25h";
+        print "\n$prompt [y/N]: ";
+        my $line = <STDIN>;
+        chomp $line if defined $line;
+        ReadMode('raw');
+        return defined($line) && lc($line) eq 'y';
+    }
+}
+
+package DiredMM::App {
+    use strict;
+    use warnings;
+    use Term::ReadKey;
+
+    sub new {
+        my ( $class, %args ) = @_;
+        my $self = bless {
+            model  => DiredMM::Model->new( cwd => $args{cwd} ),
+            view   => DiredMM::View->new,
+            editor => $ENV{VISUAL} || $ENV{EDITOR} || 'vi',
+            quit   => 0,
+        }, $class;
+        return $self;
+    }
+
+    sub run {
+        my ($self) = @_;
+        local $SIG{INT}  = sub { $self->_cleanup; exit 130 };
+        local $SIG{TERM} = sub { $self->_cleanup; exit 143 };
+        local $SIG{WINCH} = sub { $self->_resize };
+
+        ReadMode('raw');
+        $self->_resize;
+        $self->{model}->set_message(
+            "Arrows move, Enter opens, Backspace up, m/u mark, d flag delete, x execute, c copy, g refresh, q quit"
+        );
+        $self->_draw;
+
+        while ( !$self->{quit} ) {
+            my $k = DiredMM::Input::read_key();
+            next unless defined $k;
+            eval { $self->_dispatch($k) };
+            if ($@) {
+                $self->{model}->set_message( 'Error: ' . DiredMM::Util::fmt_error($@) );
+            }
+            $self->_draw unless $self->{quit};
+        }
+
+        $self->_cleanup;
+        return 0;
+    }
+
+    sub _dispatch {
+        my ( $self, $k ) = @_;
+        my $m = $self->{model};
+
+        if ( $k eq 'up' ) {
+            $m->move_up;
+        }
+        elsif ( $k eq 'down' ) {
+            $m->move_down;
+        }
+        elsif ( $k eq 'pageup' ) {
+            $m->page_up;
+        }
+        elsif ( $k eq 'pagedown' ) {
+            $m->page_down;
+        }
+        elsif ( $k eq 'backspace' ) {
+            $m->goto_parent;
+        }
+        elsif ( $k eq 'enter' ) {
+            my ( $kind, $path ) = $m->enter_current;
+            if ( $kind eq 'file' ) {
+                $self->_edit_file($path);
+                $m->reload;
+                $m->set_message("Edited $path");
+            }
+            elsif ( $kind eq 'dir' ) {
+                $m->set_message($path);
+            }
+        }
+        elsif ( $k eq 'm' ) {
+            $m->mark_current;
+        }
+        elsif ( $k eq 'u' ) {
+            $m->unmark_current;
+        }
+        elsif ( $k eq 'd' ) {
+            $m->flag_delete_current;
+        }
+        elsif ( $k eq 'x' ) {
+            my $count = scalar grep { $_->del_flag } @{ $m->entries };
+            if ( !$count ) {
+                $m->set_message('No deletions flagged');
+            }
+            else {
+                my $ok = DiredMM::Input::prompt_yes_no("Delete $count item(s)?");
+                if ($ok) {
+                    my $deleted = $m->delete_flagged_entries;
+                    $m->set_message( 'Deleted ' . scalar(@$deleted) . ' item(s)' );
+                }
+                else {
+                    $m->set_message('Delete canceled');
+                }
+            }
+        }
+        elsif ( $k eq 'c' ) {
+            my $dest = DiredMM::Input::prompt_line( 'Copy to directory', default => $m->cwd );
+            if ( !defined $dest || $dest eq '' ) {
+                $m->set_message('Copy canceled');
+            }
+            else {
+                my $copied = $m->copy_marked_or_current_to($dest);
+                $m->set_message( 'Copied ' . scalar(@$copied) . ' item(s)' );
+            }
+        }
+        elsif ( $k eq 'g' ) {
+            $m->reload;
+            $m->set_message('Refreshed');
+        }
+        elsif ( $k eq 'q' ) {
+            $self->{quit} = 1;
+        }
+        else {
+            $m->set_message("Unimplemented key: $k");
+        }
+    }
+
+    sub _edit_file {
+        my ( $self, $path ) = @_;
+        $self->_cleanup;
+        system( $self->{editor}, $path );
+        ReadMode('raw');
+        $self->_resize;
+    }
+
+    sub _resize {
+        my ($self) = @_;
+        my ( $cols, $rows ) = GetTerminalSize(*STDOUT);
+        $cols ||= 80;
+        $rows ||= 24;
+        $self->{cols} = $cols;
+        $self->{rows} = $rows;
+        $self->{model}->set_screen_rows($rows);
+    }
+
+    sub _draw {
+        my ($self) = @_;
+        print $self->{view}->render( $self->{model}, cols => $self->{cols}, rows => $self->{rows} );
+    }
+
+    sub _cleanup {
+        ReadMode('restore');
+        print "\e[0m\e[?25h\e[2J\e[H";
+    }
+}
+
+package main {
+    use strict;
+    use warnings;
+
+    unless (caller) {
+        my $start_dir = shift @ARGV;
+        my $app = DiredMM::App->new( defined($start_dir) ? ( cwd => $start_dir ) : () );
+        exit $app->run;
+    }
+}
+
+__END__

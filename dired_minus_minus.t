@@ -1,0 +1,294 @@
+use strict;
+use warnings;
+use utf8;
+use Test::More;
+use File::Temp qw(tempdir);
+use File::Spec;
+use Cwd qw(abs_path);
+use FindBin qw($Bin);
+
+my $prog = File::Spec->catfile( $Bin, 'dired.pl' );
+
+require_ok($prog) or BAIL_OUT("Could not load $prog");
+
+sub p {
+    return File::Spec->catfile(@_);
+}
+
+sub write_file {
+    my ( $path, $content ) = @_;
+    open my $fh, '>:raw', $path or die "open($path): $!";
+    print {$fh} $content;
+    close $fh or die "close($path): $!";
+}
+
+sub slurp_file {
+    my ($path) = @_;
+    open my $fh, '<:raw', $path or die "open($path): $!";
+    local $/;
+    my $s = <$fh>;
+    close $fh or die "close($path): $!";
+    return $s;
+}
+
+sub names {
+    my ($entries) = @_;
+    return [ map { $_->name } @$entries ];
+}
+
+sub find_index {
+    my ( $entries, $name ) = @_;
+    for my $i ( 0 .. $#$entries ) {
+        return $i if $entries->[$i]->name eq $name;
+    }
+    return undef;
+}
+
+sub set_cursor_to_name {
+    my ( $model, $name ) = @_;
+    my $i = find_index( $model->entries, $name );
+    die "entry not found: $name" unless defined $i;
+    $model->{cursor} = $i;
+    $model->_fix_scroll;
+    return $i;
+}
+
+my $tmp = tempdir( CLEANUP => 1 );
+my $root = abs_path($tmp);
+my $dir_a = p( $root, 'adir' );
+my $dir_b = p( $root, 'bdir' );
+my $file_a = p( $root, 'afile.txt' );
+my $file_b = p( $root, 'bfile.txt' );
+my $dest_dir = p( $root, 'dest' );
+
+mkdir $dir_a or die "mkdir($dir_a): $!";
+mkdir $dir_b or die "mkdir($dir_b): $!";
+mkdir $dest_dir or die "mkdir($dest_dir): $!";
+write_file( $file_a, "alpha\n" );
+write_file( $file_b, "beta\n" );
+write_file( p( $dir_a, 'nested.txt' ), "nested\n" );
+
+subtest 'util helpers' => sub {
+    is( DiredMM::Util::clamp( 5, 1, 10 ), 5, 'clamp keeps value in range' );
+    is( DiredMM::Util::clamp( 0, 1, 10 ), 1, 'clamp raises low value' );
+    is( DiredMM::Util::clamp( 99, 1, 10 ), 10, 'clamp lowers high value' );
+
+    is( DiredMM::Util::shorten( 'abc', 5 ), 'abc', 'shorten leaves short string alone' );
+    is( DiredMM::Util::shorten( 'abcdef', 4 ), "abc…", 'shorten truncates with ellipsis' );
+    is( DiredMM::Util::shorten( 'abcdef', 0 ), '', 'shorten handles zero width' );
+
+    like(
+        DiredMM::Util::parent_dir($dir_a),
+        qr/\Q$root\E\z/,
+        'parent_dir returns containing directory'
+    );
+
+    is(
+        DiredMM::Util::basename($file_a),
+        'afile.txt',
+        'basename returns final path component'
+    );
+};
+
+subtest 'filesystem listing sorts dirs first then names' => sub {
+    my $entries = DiredMM::FS::list_dir($root);
+    my $got = names($entries);
+    is_deeply(
+        $got,
+        [ 'adir', 'bdir', 'dest', 'afile.txt', 'bfile.txt' ],
+        'entries sorted as expected'
+    );
+
+    ok( $entries->[0]->is_dir, 'first entry is directory' );
+    ok( !$entries->[-1]->is_dir, 'last entry is file' );
+};
+
+subtest 'model loads cwd and current entry' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+    is( $m->cwd, $root, 'cwd initialized' );
+    is( $m->cursor, 0, 'cursor starts at 0' );
+    is( $m->top, 0, 'top starts at 0' );
+    is( $m->current_entry->name, 'adir', 'current entry starts at first row' );
+};
+
+subtest 'up/down movement clamps at edges' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+
+    $m->move_up;
+    is( $m->cursor, 0, 'move_up at top stays at top' );
+
+    $m->move_down for 1 .. 10;
+    is( $m->cursor, $#{ $m->entries }, 'move_down clamps at last row' );
+
+    $m->move_up;
+    is( $m->current_entry->name, 'afile.txt', 'move_up from end works' );
+};
+
+subtest 'page up and page down adjust cursor and scroll' => sub {
+    my $page_root = tempdir( CLEANUP => 1 );
+    for my $i ( 1 .. 30 ) {
+        write_file( p( $page_root, sprintf( 'file%02d.txt', $i ) ), "$i\n" );
+    }
+
+    my $m = DiredMM::Model->new( cwd => $page_root );
+    $m->set_screen_rows(10);
+
+    $m->page_down;
+    ok( $m->cursor > 0, 'page_down moves cursor' );
+    ok( $m->top > 0, 'page_down advances top' );
+
+    my $after_down = $m->cursor;
+    $m->page_up;
+    ok( $m->cursor < $after_down, 'page_up moves cursor upward' );
+    is( $m->top, 0, 'page_up can return to top' );
+};
+
+subtest 'enter_current descends into directory' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'adir' );
+
+    my ( $kind, $path ) = $m->enter_current;
+    is( $kind, 'dir', 'enter_current reports dir' );
+    is( $path, $dir_a, 'enter_current returns entered dir path' );
+    is( $m->cwd, $dir_a, 'cwd changed to child directory' );
+    is( $m->current_entry->name, 'nested.txt', 'child directory loaded' );
+};
+
+subtest 'enter_current returns file for regular file' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'afile.txt' );
+
+    my ( $kind, $path ) = $m->enter_current;
+    is( $kind, 'file', 'enter_current reports file' );
+    is( $path, $file_a, 'enter_current returns file path' );
+    is( $m->cwd, $root, 'cwd unchanged after file enter' );
+};
+
+subtest 'goto_parent returns to parent and selects previous child' => sub {
+    my $m = DiredMM::Model->new( cwd => $dir_a );
+    is( $m->cwd, $dir_a, 'starting cwd is child dir' );
+
+    $m->goto_parent;
+    is( $m->cwd, $root, 'returned to parent directory' );
+    is( $m->current_entry->name, 'adir', 'cursor lands on former child entry' );
+};
+
+subtest 'mark, unmark, and delete flag update entry state' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'afile.txt' );
+
+    $m->mark_current;
+    ok( $m->current_entry->marked, 'mark_current marks entry' );
+    ok( !$m->current_entry->del_flag, 'mark_current clears delete flag' );
+
+    $m->flag_delete_current;
+    ok( !$m->current_entry->marked, 'flag_delete_current clears mark' );
+    ok( $m->current_entry->del_flag, 'flag_delete_current sets delete flag' );
+
+    $m->unmark_current;
+    ok( !$m->current_entry->marked, 'unmark_current clears mark' );
+    ok( !$m->current_entry->del_flag, 'unmark_current clears delete flag' );
+};
+
+subtest 'marked_entries returns all marked rows' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'bfile.txt' );
+    $m->mark_current;
+
+    my $marked = $m->marked_entries;
+    is_deeply(
+        [ sort map { $_->name } @$marked ],
+        [ 'afile.txt', 'bfile.txt' ],
+        'marked_entries returns marked files'
+    );
+};
+
+subtest 'copy_marked_or_current_to copies current file when nothing marked' => sub {
+    my $copy_root = tempdir( CLEANUP => 1 );
+    my $src_dir   = p( $copy_root, 'src' );
+    my $dst_dir   = p( $copy_root, 'dst' );
+    mkdir $src_dir or die;
+    mkdir $dst_dir or die;
+    my $src = p( $src_dir, 'one.txt' );
+    write_file( $src, 'one-content\n' );
+
+    my $m = DiredMM::Model->new( cwd => $src_dir );
+    my $copied = $m->copy_marked_or_current_to($dst_dir);
+
+    is( scalar(@$copied), 1, 'one file copied' );
+    ok( -f p( $dst_dir, 'one.txt' ), 'destination file exists' );
+    is( slurp_file( p( $dst_dir, 'one.txt' ) ), 'one-content\n', 'copied content matches' );
+};
+
+subtest 'copy_marked_or_current_to copies all marked files' => sub {
+    my $copy_root = tempdir( CLEANUP => 1 );
+    my $src_dir   = p( $copy_root, 'src' );
+    my $dst_dir   = p( $copy_root, 'dst' );
+    mkdir $src_dir or die;
+    mkdir $dst_dir or die;
+    write_file( p( $src_dir, 'a.txt' ), 'A' );
+    write_file( p( $src_dir, 'b.txt' ), 'B' );
+    write_file( p( $src_dir, 'c.txt' ), 'C' );
+
+    my $m = DiredMM::Model->new( cwd => $src_dir );
+    set_cursor_to_name( $m, 'a.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'c.txt' );
+    $m->mark_current;
+
+    my $copied = $m->copy_marked_or_current_to($dst_dir);
+    is( scalar(@$copied), 2, 'two marked files copied' );
+    ok( -f p( $dst_dir, 'a.txt' ), 'first marked file copied' );
+    ok( -f p( $dst_dir, 'c.txt' ), 'second marked file copied' );
+    ok( !-e p( $dst_dir, 'b.txt' ), 'unmarked file not copied' );
+};
+
+subtest 'delete_flagged_entries deletes flagged files and reloads' => sub {
+    my $del_root = tempdir( CLEANUP => 1 );
+    write_file( p( $del_root, 'keep.txt' ), 'keep' );
+    write_file( p( $del_root, 'drop.txt' ), 'drop' );
+
+    my $m = DiredMM::Model->new( cwd => $del_root );
+    set_cursor_to_name( $m, 'drop.txt' );
+    $m->flag_delete_current;
+
+    my $deleted = $m->delete_flagged_entries;
+    is( scalar(@$deleted), 1, 'one file deleted' );
+    ok( !-e p( $del_root, 'drop.txt' ), 'flagged file removed' );
+    ok( -e p( $del_root, 'keep.txt' ), 'unflagged file preserved' );
+    is_deeply( names( $m->entries ), ['keep.txt'], 'model reloaded after deletion' );
+};
+
+subtest 'reload preserves marks and delete flags for surviving entries' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'bfile.txt' );
+    $m->flag_delete_current;
+
+    $m->reload;
+
+    set_cursor_to_name( $m, 'afile.txt' );
+    ok( $m->current_entry->marked, 'mark survives reload' );
+    set_cursor_to_name( $m, 'bfile.txt' );
+    ok( $m->current_entry->del_flag, 'delete flag survives reload' );
+};
+
+subtest 'view render includes cwd, marks, and cursor highlight' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+    $m->set_message('status here');
+
+    my $view = DiredMM::View->new;
+    my $screen = $view->render( $m, cols => 200, rows => 8 );
+
+    like( $screen, qr/dired--\s+\Q$root\E/, 'render includes header cwd' );
+    like( $screen, qr/\* afile\.txt/, 'render includes mark indicator' );
+    like( $screen, qr/status here/, 'render includes status line' );
+    like( $screen, qr/\e\[7m/, 'render uses inverse-video for cursor line' );
+};
+
+done_testing;

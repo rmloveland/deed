@@ -536,7 +536,7 @@ package DiredMM::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-            "Arrows move, Enter opens, Backspace up, m/u mark, d flag delete, x execute, c copy, g refresh, q quit"
+            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, m/u mark, d flag delete, x execute, C copy, g refresh, q quit"
         );
         $self->_draw;
 
@@ -558,19 +558,19 @@ package DiredMM::App {
         my ( $self, $k ) = @_;
         my $m = $self->{model};
 
-        if ( $k eq 'up' ) {
-            $m->move_up;
-        }
-        elsif ( $k eq 'down' ) {
+        if ( $k eq 'n' || $k eq 'down' ) {
             $m->move_down;
         }
-        elsif ( $k eq 'pageup' ) {
-            $m->page_up;
+        elsif ( $k eq 'p' || $k eq 'up' ) {
+            $m->move_up;
         }
-        elsif ( $k eq 'pagedown' ) {
+        elsif ( $k eq ' ' || $k eq 'pagedown' ) {
             $m->page_down;
         }
-        elsif ( $k eq 'backspace' ) {
+        elsif ( $k eq 'backspace' || $k eq 'delete' ) {
+            $m->page_up;
+        }
+        elsif ( $k eq '^' ) {
             $m->goto_parent;
         }
         elsif ( $k eq 'enter' ) {
@@ -609,7 +609,7 @@ package DiredMM::App {
                 }
             }
         }
-        elsif ( $k eq 'c' ) {
+        elsif ( $k eq 'C' ) {
             my $dest = DiredMM::Input::prompt_line( 'Copy to directory', default => $m->cwd );
             if ( !defined $dest || $dest eq '' ) {
                 $m->set_message('Copy canceled');

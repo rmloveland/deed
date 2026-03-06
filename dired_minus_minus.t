@@ -53,6 +53,11 @@ sub set_cursor_to_name {
     return $i;
 }
 
+sub new_app {
+    my ($cwd) = @_;
+    return DiredMM::App->new( cwd => $cwd );
+}
+
 my $tmp = tempdir( CLEANUP => 1 );
 my $root = abs_path($tmp);
 my $dir_a = p( $root, 'adir' );
@@ -289,6 +294,88 @@ subtest 'view render includes cwd, marks, and cursor highlight' => sub {
     like( $screen, qr/\* afile\.txt/, 'render includes mark indicator' );
     like( $screen, qr/status here/, 'render includes status line' );
     like( $screen, qr/\e\[7m/, 'render uses inverse-video for cursor line' );
+};
+
+subtest 'app dispatch implements canonical navigation keys' => sub {
+    my $page_root = tempdir( CLEANUP => 1 );
+    for my $i ( 1 .. 30 ) {
+        write_file( p( $page_root, sprintf( 'file%02d.txt', $i ) ), "$i\n" );
+    }
+
+    my $app = new_app($page_root);
+    my $m   = $app->{model};
+    $m->set_screen_rows(10);
+
+    $app->_dispatch('n');
+    is( $m->cursor, 1, 'n moves to next line' );
+
+    $app->_dispatch('p');
+    is( $m->cursor, 0, 'p moves to previous line' );
+
+    $app->_dispatch(' ');
+    ok( $m->cursor > 0, 'SPC pages down' );
+    ok( $m->top > 0, 'SPC updates scroll' );
+
+    my $after_space = $m->cursor;
+    $app->_dispatch('delete');
+    ok( $m->cursor < $after_space, 'DEL pages up' );
+    is( $m->top, 0, 'DEL can return to the top' );
+};
+
+subtest 'app dispatch keeps arrow movement as temporary aliases' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+
+    $app->_dispatch('down');
+    is( $m->cursor, 1, 'down arrow moves forward' );
+
+    $app->_dispatch('up');
+    is( $m->cursor, 0, 'up arrow moves backward' );
+};
+
+subtest 'app dispatch uses caret for parent directory' => sub {
+    my $app = new_app($dir_a);
+    my $m   = $app->{model};
+
+    $app->_dispatch('^');
+    is( $m->cwd, $root, 'caret returns to parent directory' );
+    is( $m->current_entry->name, 'adir', 'caret selects former child entry' );
+};
+
+subtest 'app dispatch uses uppercase C for copy' => sub {
+    my $copy_root = tempdir( CLEANUP => 1 );
+    my $src_dir   = p( $copy_root, 'src' );
+    my $dst_dir   = p( $copy_root, 'dst' );
+    mkdir $src_dir or die;
+    mkdir $dst_dir or die;
+    write_file( p( $src_dir, 'copyme.txt' ), 'payload' );
+
+    my $app = new_app($src_dir);
+
+    no warnings 'redefine';
+    local *DiredMM::Input::prompt_line = sub { return $dst_dir; };
+
+    $app->_dispatch('C');
+    ok( -f p( $dst_dir, 'copyme.txt' ), 'C copies current file' );
+    like( $app->{model}->message, qr/\ACopied 1 item\(s\)\z/, 'C sets copied status message' );
+};
+
+subtest 'app dispatch rejects lowercase c' => sub {
+    my $copy_root = tempdir( CLEANUP => 1 );
+    my $src_dir   = p( $copy_root, 'src' );
+    my $dst_dir   = p( $copy_root, 'dst' );
+    mkdir $src_dir or die;
+    mkdir $dst_dir or die;
+    write_file( p( $src_dir, 'copyme.txt' ), 'payload' );
+
+    my $app = new_app($src_dir);
+
+    no warnings 'redefine';
+    local *DiredMM::Input::prompt_line = sub { die 'prompt_line should not be called for lowercase c' };
+
+    $app->_dispatch('c');
+    ok( !-e p( $dst_dir, 'copyme.txt' ), 'lowercase c does not copy' );
+    like( $app->{model}->message, qr/\AUnimplemented key: c\z/, 'lowercase c is not implemented' );
 };
 
 done_testing;

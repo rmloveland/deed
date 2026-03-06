@@ -210,6 +210,21 @@ subtest 'marked_entries returns all marked rows' => sub {
     );
 };
 
+subtest 'toggle_marks flips marks across the whole listing' => sub {
+    my $m = DiredMM::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'bfile.txt' );
+    $m->flag_delete_current;
+
+    $m->toggle_marks;
+
+    my %state = map { $_->name => [ $_->marked, $_->del_flag ] } @{ $m->entries };
+    is_deeply( $state{'afile.txt'}, [ 0, 0 ], 'marked entry becomes unmarked' );
+    is_deeply( $state{'bfile.txt'}, [ 1, 0 ], 'delete-flagged entry becomes marked' );
+    is_deeply( $state{'adir'},      [ 1, 0 ], 'unmarked entry becomes marked' );
+};
+
 subtest 'copy_marked_or_current_to copies current file when nothing marked' => sub {
     my $copy_root = tempdir( CLEANUP => 1 );
     my $src_dir   = p( $copy_root, 'src' );
@@ -248,6 +263,56 @@ subtest 'copy_marked_or_current_to copies all marked files' => sub {
     ok( -f p( $dst_dir, 'a.txt' ), 'first marked file copied' );
     ok( -f p( $dst_dir, 'c.txt' ), 'second marked file copied' );
     ok( !-e p( $dst_dir, 'b.txt' ), 'unmarked file not copied' );
+};
+
+subtest 'rename_marked_or_current_to renames current file' => sub {
+    my $move_root = tempdir( CLEANUP => 1 );
+    my $src_dir   = p( $move_root, 'src' );
+    mkdir $src_dir or die;
+    write_file( p( $src_dir, 'old.txt' ), 'old' );
+
+    my $m = DiredMM::Model->new( cwd => $src_dir );
+    my $renamed = $m->rename_marked_or_current_to( p( $src_dir, 'new.txt' ) );
+
+    is( scalar(@$renamed), 1, 'one file renamed' );
+    ok( -f p( $src_dir, 'new.txt' ), 'renamed file exists' );
+    ok( !-e p( $src_dir, 'old.txt' ), 'old file name removed' );
+};
+
+subtest 'rename_marked_or_current_to moves marked files into directory' => sub {
+    my $move_root = tempdir( CLEANUP => 1 );
+    my $src_dir   = p( $move_root, 'src' );
+    my $dst_dir   = p( $move_root, 'dst' );
+    mkdir $src_dir or die;
+    mkdir $dst_dir or die;
+    write_file( p( $src_dir, 'a.txt' ), 'A' );
+    write_file( p( $src_dir, 'b.txt' ), 'B' );
+
+    my $m = DiredMM::Model->new( cwd => $src_dir );
+    set_cursor_to_name( $m, 'a.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'b.txt' );
+    $m->mark_current;
+
+    my $renamed = $m->rename_marked_or_current_to($dst_dir);
+
+    is( scalar(@$renamed), 2, 'two marked files moved' );
+    ok( -f p( $dst_dir, 'a.txt' ), 'first marked file moved' );
+    ok( -f p( $dst_dir, 'b.txt' ), 'second marked file moved' );
+    ok( !-e p( $src_dir, 'a.txt' ), 'first source removed' );
+    ok( !-e p( $src_dir, 'b.txt' ), 'second source removed' );
+};
+
+subtest 'make_directory creates a child directory and reloads' => sub {
+    my $mkdir_root = tempdir( CLEANUP => 1 );
+    my $m = DiredMM::Model->new( cwd => $mkdir_root );
+    my $expected = p( $m->cwd, 'newdir' );
+
+    my $path = $m->make_directory('newdir');
+
+    is( $path, $expected, 'make_directory returns full path' );
+    ok( -d $path, 'directory created on disk' );
+    ok( defined find_index( $m->entries, 'newdir' ), 'directory appears after reload' );
 };
 
 subtest 'delete_flagged_entries deletes flagged files and reloads' => sub {
@@ -376,6 +441,49 @@ subtest 'app dispatch rejects lowercase c' => sub {
     $app->_dispatch('c');
     ok( !-e p( $dst_dir, 'copyme.txt' ), 'lowercase c does not copy' );
     like( $app->{model}->message, qr/\AUnimplemented key: c\z/, 'lowercase c is not implemented' );
+};
+
+subtest 'app dispatch uses t to toggle marks' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+
+    $app->_dispatch('t');
+
+    set_cursor_to_name( $m, 'afile.txt' );
+    ok( !$m->current_entry->marked, 't unmarks a marked file' );
+    set_cursor_to_name( $m, 'bfile.txt' );
+    ok( $m->current_entry->marked, 't marks an unmarked file' );
+};
+
+subtest 'app dispatch uses R for rename' => sub {
+    my $move_root = tempdir( CLEANUP => 1 );
+    my $src_dir   = p( $move_root, 'src' );
+    mkdir $src_dir or die;
+    write_file( p( $src_dir, 'old.txt' ), 'payload' );
+
+    my $app = new_app($src_dir);
+
+    no warnings 'redefine';
+    local *DiredMM::Input::prompt_line = sub { return p( $src_dir, 'new.txt' ) };
+
+    $app->_dispatch('R');
+    ok( -f p( $src_dir, 'new.txt' ), 'R renames current file' );
+    like( $app->{model}->message, qr/\ARenamed 1 item\(s\)\z/, 'R sets renamed status message' );
+};
+
+subtest 'app dispatch uses plus for mkdir' => sub {
+    my $mkdir_root = tempdir( CLEANUP => 1 );
+    my $app = new_app($mkdir_root);
+    my $expected = p( $app->{model}->cwd, 'newdir' );
+
+    no warnings 'redefine';
+    local *DiredMM::Input::prompt_line = sub { return 'newdir' };
+
+    $app->_dispatch('+');
+    ok( -d p( $mkdir_root, 'newdir' ), 'plus creates directory' );
+    like( $app->{model}->message, qr/\ACreated \Q$expected\E\z/, 'plus sets created status message' );
 };
 
 done_testing;

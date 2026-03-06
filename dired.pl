@@ -151,6 +151,18 @@ package DiredMM::FS {
         return $dest;
     }
 
+    sub rename_path {
+        my ( $src, $dest ) = @_;
+        rename( $src, $dest ) or die "rename($src, $dest): $!";
+        return $dest;
+    }
+
+    sub make_dir {
+        my ($path) = @_;
+        mkdir($path) or die "mkdir($path): $!";
+        return $path;
+    }
+
     sub delete_path {
         my ($path) = @_;
         if ( -d $path && !-l $path ) {
@@ -332,6 +344,19 @@ package DiredMM::Model {
         $e->set_marked(0);
     }
 
+    sub toggle_marks {
+        my ($self) = @_;
+        for my $e ( @{ $self->{entries} } ) {
+            if ( $e->del_flag ) {
+                $e->set_del_flag(0);
+                $e->set_marked(1);
+            }
+            else {
+                $e->set_marked( !$e->marked );
+            }
+        }
+    }
+
     sub marked_entries {
         my ($self) = @_;
         return [ grep { $_->marked } @{ $self->{entries} } ];
@@ -359,6 +384,44 @@ package DiredMM::Model {
         }
         $self->reload;
         return \@copied;
+    }
+
+    sub rename_marked_or_current_to {
+        my ( $self, $dest ) = @_;
+        my @src = grep { $_->marked } @{ $self->{entries} };
+        @src = ( $self->current_entry ) unless @src;
+        die "nothing selected" unless @src;
+
+        my @renamed;
+        if ( @src > 1 ) {
+            die "destination is not a directory" unless -d $dest;
+            for my $e (@src) {
+                my $target = DiredMM::Util::join_path( $dest, $e->name );
+                push @renamed, DiredMM::FS::rename_path( $e->path, $target );
+            }
+        }
+        else {
+            my $src_path = $src[0]->path;
+            my $target   = $dest;
+
+            if ( -d $dest ) {
+                $target = DiredMM::Util::join_path( $dest, $src[0]->name );
+            }
+
+            push @renamed, DiredMM::FS::rename_path( $src_path, $target );
+        }
+
+        $self->reload;
+        return \@renamed;
+    }
+
+    sub make_directory {
+        my ( $self, $name ) = @_;
+        die "directory name is empty" unless defined $name && length $name;
+        my $path = DiredMM::Util::join_path( $self->{cwd}, $name );
+        DiredMM::FS::make_dir($path);
+        $self->reload;
+        return $path;
     }
 
     sub _body_rows {
@@ -536,7 +599,7 @@ package DiredMM::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, m/u mark, d flag delete, x execute, C copy, g refresh, q quit"
+            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, m/u/t marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
         );
         $self->_draw;
 
@@ -590,6 +653,9 @@ package DiredMM::App {
         elsif ( $k eq 'u' ) {
             $m->unmark_current;
         }
+        elsif ( $k eq 't' ) {
+            $m->toggle_marks;
+        }
         elsif ( $k eq 'd' ) {
             $m->flag_delete_current;
         }
@@ -617,6 +683,26 @@ package DiredMM::App {
             else {
                 my $copied = $m->copy_marked_or_current_to($dest);
                 $m->set_message( 'Copied ' . scalar(@$copied) . ' item(s)' );
+            }
+        }
+        elsif ( $k eq 'R' ) {
+            my $dest = DiredMM::Input::prompt_line( 'Rename to', default => $m->cwd );
+            if ( !defined $dest || $dest eq '' ) {
+                $m->set_message('Rename canceled');
+            }
+            else {
+                my $renamed = $m->rename_marked_or_current_to($dest);
+                $m->set_message( 'Renamed ' . scalar(@$renamed) . ' item(s)' );
+            }
+        }
+        elsif ( $k eq '+' ) {
+            my $name = DiredMM::Input::prompt_line('Create directory');
+            if ( !defined $name || $name eq '' ) {
+                $m->set_message('Create directory canceled');
+            }
+            else {
+                my $path = $m->make_directory($name);
+                $m->set_message("Created $path");
             }
         }
         elsif ( $k eq 'g' ) {

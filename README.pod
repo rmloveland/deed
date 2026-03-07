@@ -48,6 +48,11 @@ current listing. Press it again immediately to jump to the next match.
 Mark the current entry, unmark the current entry, unmark all marked
 entries, or toggle marked entries.
 
+=item * C<!>
+
+Run a shell command on marked entries, or on the current entry if
+nothing is marked.
+
 =item * C<d>, C<x>
 
 Flag the current entry for deletion, then execute flagged deletions.

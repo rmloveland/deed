@@ -531,6 +531,47 @@ subtest 'app dispatch uses uppercase C for copy' => sub {
     like( $app->{model}->message, qr/\ACopied 1 item\(s\)\z/, 'C sets copied status message' );
 };
 
+subtest 'app dispatch uses bang to run a shell command on marked files' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'bfile.txt' );
+    $m->mark_current;
+    my @got;
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return 'wc -l' };
+    local *Deed::App::_run_shell_command = sub {
+        my ( $self, $cmd, $paths ) = @_;
+        @got = ( $cmd, @$paths );
+        return;
+    };
+
+    $app->_dispatch('!');
+    is_deeply( \@got, [ 'wc -l', $file_a, $file_b ], 'bang passes the command and marked paths' );
+    like( $m->message, qr/\ARan shell command on 2 item\(s\)\z/, 'bang reports the number of paths used' );
+};
+
+subtest 'app dispatch uses bang on the current file when nothing is marked' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+    my @got;
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return 'file' };
+    local *Deed::App::_run_shell_command = sub {
+        my ( $self, $cmd, $paths ) = @_;
+        @got = ( $cmd, @$paths );
+        return;
+    };
+
+    $app->_dispatch('!');
+    is_deeply( \@got, [ 'file', $file_a ], 'bang falls back to the current path when nothing is marked' );
+    like( $m->message, qr/\ARan shell command on 1 item\(s\)\z/, 'bang reports a single current path' );
+};
+
 subtest 'app dispatch rejects lowercase c' => sub {
     my $copy_root = tempdir( CLEANUP => 1 );
     my $src_dir   = p( $copy_root, 'src' );

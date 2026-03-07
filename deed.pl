@@ -17,6 +17,7 @@ package Deed::Util {
       join_path
       parent_dir
       basename
+      shell_quote
       fmt_error
     );
 
@@ -57,6 +58,13 @@ package Deed::Util {
         my ($path) = @_;
         my ( undef, undef, $file ) = File::Spec->splitpath($path);
         return $file;
+    }
+
+    sub shell_quote {
+        my ($s) = @_;
+        $s = '' unless defined $s;
+        $s =~ s/'/'"'"'/g;
+        return "'$s'";
     }
 
     sub fmt_error {
@@ -646,7 +654,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, Ctrl-S search/repeat, m/u/U/t marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
+            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, Ctrl-S search/repeat, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
         );
         $self->_draw;
 
@@ -735,6 +743,25 @@ package Deed::App {
         elsif ( $k eq 't' ) {
             $m->toggle_marks;
         }
+        elsif ( $k eq '!' ) {
+            my $cmd = Deed::Input::prompt_line('Shell command');
+            if ( !defined $cmd || $cmd eq '' ) {
+                $m->set_message('Shell command canceled');
+            }
+            else {
+                my @entries = @{ $m->marked_entries };
+                @entries = ( $m->current_entry ) unless @entries;
+                my @paths = map { $_->path } grep { defined } @entries;
+                if ( !@paths ) {
+                    $m->set_message('No files selected');
+                }
+                else {
+                    $self->_run_shell_command( $cmd, \@paths );
+                    $m->reload;
+                    $m->set_message( 'Ran shell command on ' . scalar(@paths) . ' item(s)' );
+                }
+            }
+        }
         elsif ( $k eq 'd' ) {
             $m->flag_delete_current;
         }
@@ -802,6 +829,21 @@ package Deed::App {
         system( $self->{editor}, $path );
         ReadMode('raw');
         $self->_resize;
+    }
+
+    sub _run_shell_command {
+        my ( $self, $cmd, $paths ) = @_;
+        my $shell = $ENV{SHELL} || '/bin/sh';
+        my $full_cmd = join ' ', $cmd, map { Deed::Util::shell_quote($_) } @$paths;
+
+        $self->_cleanup;
+        my $rc = system( $shell, '-lc', $full_cmd );
+        ReadMode('raw');
+        $self->_resize;
+
+        die "system($shell): $!" if $rc == -1;
+        die "shell command exited with status " . ( $rc >> 8 ) if $rc & 127 == 0 && ( $rc >> 8 ) != 0;
+        die "shell command died from signal " . ( $rc & 127 ) if $rc & 127;
     }
 
     sub _resize {
@@ -954,6 +996,11 @@ current listing. Press it again immediately to jump to the next match.
 
 Mark the current entry, unmark the current entry, unmark all marked
 entries, or toggle marked entries.
+
+=item * C<!>
+
+Run a shell command on marked entries, or on the current entry if
+nothing is marked.
 
 =item * C<d>, C<x>
 

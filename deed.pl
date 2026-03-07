@@ -654,7 +654,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-            "j/k move, arrows alias movement, RET open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
+            "j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
         );
         $self->_draw;
 
@@ -751,9 +751,7 @@ package Deed::App {
                 $m->set_message('Shell command canceled');
             }
             else {
-                my @entries = @{ $m->marked_entries };
-                @entries = ( $m->current_entry ) unless @entries;
-                my @paths = map { $_->path } grep { defined } @entries;
+                my @paths = @{ $self->_selected_paths };
                 if ( !@paths ) {
                     $m->set_message('No files selected');
                 }
@@ -762,6 +760,16 @@ package Deed::App {
                     $m->reload;
                     $m->set_message( 'Ran shell command on ' . scalar(@paths) . ' item(s)' );
                 }
+            }
+        }
+        elsif ( $k eq 'o' ) {
+            my @paths = @{ $self->_selected_paths };
+            if ( !@paths ) {
+                $m->set_message('No files selected');
+            }
+            else {
+                $self->_open_with_system_app( \@paths );
+                $m->set_message( 'Opened ' . scalar(@paths) . ' item(s)' );
             }
         }
         elsif ( $k eq 'd' ) {
@@ -833,6 +841,15 @@ package Deed::App {
         $self->_resize;
     }
 
+    sub _selected_paths {
+        my ($self) = @_;
+        my $m = $self->{model};
+        my @entries = @{ $m->marked_entries };
+        @entries = ( $m->current_entry ) unless @entries;
+        my @paths = map { $_->path } grep { defined } @entries;
+        return \@paths;
+    }
+
     sub _run_shell_command {
         my ( $self, $cmd, $paths ) = @_;
         my $shell = $ENV{SHELL} || '/bin/sh';
@@ -846,6 +863,46 @@ package Deed::App {
         die "system($shell): $!" if $rc == -1;
         die "shell command exited with status " . ( $rc >> 8 ) if $rc & 127 == 0 && ( $rc >> 8 ) != 0;
         die "shell command died from signal " . ( $rc & 127 ) if $rc & 127;
+    }
+
+    sub _open_with_system_app {
+        my ( $self, $paths ) = @_;
+        die 'no paths to open' unless $paths && @$paths;
+
+        my $run = sub {
+            my (@cmd) = @_;
+            my $rc = system(@cmd);
+            my $prog = $cmd[0];
+            die "system($prog): $!" if $rc == -1;
+            die "$prog exited with status " . ( $rc >> 8 ) if $rc & 127 == 0 && ( $rc >> 8 ) != 0;
+            die "$prog died from signal " . ( $rc & 127 ) if $rc & 127;
+        };
+
+        my $err;
+        $self->_cleanup;
+        eval {
+            if ( $^O eq 'darwin' ) {
+                $run->( 'open', @$paths );
+            }
+            elsif ( $^O eq 'MSWin32' ) {
+                for my $path (@$paths) {
+                    $run->( 'cmd', '/c', 'start', '', $path );
+                }
+            }
+            else {
+                for my $path (@$paths) {
+                    $run->( 'xdg-open', $path );
+                }
+            }
+            1;
+        } or do {
+            $err = $@ || 'unknown error';
+        };
+        ReadMode('raw');
+        $self->_resize;
+
+        die $err if defined $err && length $err;
+        return 1;
     }
 
     sub _resize {
@@ -989,6 +1046,11 @@ Move to the previous entry.
 
 Enter a directory or open the current file in C<$VISUAL>, C<$EDITOR>,
 or C<vi>.
+
+=item * C<o>
+
+Open marked entries, or the current entry if nothing is marked, in the
+system default application.
 
 =item * C<Ctrl-F> / C<Ctrl-B>
 

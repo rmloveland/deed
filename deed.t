@@ -572,6 +572,45 @@ subtest 'app dispatch uses bang on the current file when nothing is marked' => s
     like( $m->message, qr/\ARan shell command on 1 item\(s\)\z/, 'bang reports a single current path' );
 };
 
+subtest 'app dispatch uses o to open marked files with the system default app' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'bfile.txt' );
+    $m->mark_current;
+    my @got;
+
+    no warnings 'redefine';
+    local *Deed::App::_open_with_system_app = sub {
+        my ( $self, $paths ) = @_;
+        @got = @$paths;
+        return;
+    };
+
+    $app->_dispatch('o');
+    is_deeply( \@got, [ $file_a, $file_b ], 'o passes marked paths to the system opener' );
+    like( $m->message, qr/\AOpened 2 item\(s\)\z/, 'o reports the number of paths opened' );
+};
+
+subtest 'app dispatch uses o on the current file when nothing is marked' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+    my @got;
+
+    no warnings 'redefine';
+    local *Deed::App::_open_with_system_app = sub {
+        my ( $self, $paths ) = @_;
+        @got = @$paths;
+        return;
+    };
+
+    $app->_dispatch('o');
+    is_deeply( \@got, [ $file_a ], 'o falls back to the current path when nothing is marked' );
+    like( $m->message, qr/\AOpened 1 item\(s\)\z/, 'o reports a single current path' );
+};
+
 subtest 'app dispatch rejects lowercase c' => sub {
     my $copy_root = tempdir( CLEANUP => 1 );
     my $src_dir   = p( $copy_root, 'src' );

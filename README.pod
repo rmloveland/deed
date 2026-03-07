@@ -75,11 +75,7 @@ Refresh the listing or quit.
 
 An external program cannot directly change the working directory of the
 parent shell that launched it. To land in the final browsed directory
-after deed exits, use C<--cwd-file> from a shell function or sourced
-wrapper. A standalone script is not enough, because it would run in its
-own child process and its C<cd> would not affect your interactive shell.
-
-Example shell function:
+after deed exits, wrap it in a shell function that uses C<--cwd-file>:
 
   deed() {
       local tmp status dir
@@ -97,3 +93,4 @@ Example shell function:
 =head1 TAGLINE
 
 DEED Edits Every Directory.
+

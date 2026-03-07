@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use utf8;
 
-package DiredMM::Util {
+package Deed::Util {
     use strict;
     use warnings;
     use Exporter 'import';
@@ -67,7 +67,7 @@ package DiredMM::Util {
     }
 }
 
-package DiredMM::Entry {
+package Deed::Entry {
     use strict;
     use warnings;
 
@@ -98,7 +98,7 @@ package DiredMM::Entry {
     sub set_del_flag { $_[0]->{del_flag} = $_[1] ? 1 : 0 }
 }
 
-package DiredMM::FS {
+package Deed::FS {
     use strict;
     use warnings;
     use File::Copy qw(copy);
@@ -114,10 +114,10 @@ package DiredMM::FS {
 
         my @entries;
         for my $name (@names) {
-            my $path = DiredMM::Util::join_path( $dir, $name );
+            my $path = Deed::Util::join_path( $dir, $name );
             my @l    = lstat($path);
             push @entries,
-              DiredMM::Entry->new(
+              Deed::Entry->new(
                 name    => $name,
                 path    => $path,
                 is_dir  => -d _,
@@ -175,10 +175,11 @@ package DiredMM::FS {
     }
 }
 
-package DiredMM::Model {
+package Deed::Model {
     use strict;
     use warnings;
     use Cwd qw(abs_path getcwd);
+    use Scalar::Util qw(looks_like_number);
 
     sub new {
         my ( $class, %args ) = @_;
@@ -192,6 +193,7 @@ package DiredMM::Model {
             screen_rows  => 24,
             message      => '',
             last_error   => '',
+            last_search  => '',
         }, $class;
         $self->reload;
         return $self;
@@ -203,6 +205,7 @@ package DiredMM::Model {
     sub top         { $_[0]->{top} }
     sub screen_rows { $_[0]->{screen_rows} }
     sub message     { $_[0]->{message} }
+    sub last_search { $_[0]->{last_search} }
 
     sub set_screen_rows {
         my ( $self, $rows ) = @_;
@@ -235,7 +238,7 @@ package DiredMM::Model {
                 del_flag => $_->del_flag,
             }
         } @{ $self->{entries} };
-        my $entries = DiredMM::FS::list_dir( $self->{cwd} );
+        my $entries = Deed::FS::list_dir( $self->{cwd} );
 
         for my $e (@$entries) {
             my $state = $old_state{ $e->name } or next;
@@ -256,7 +259,7 @@ package DiredMM::Model {
             }
         }
 
-        $self->{cursor} = DiredMM::Util::clamp( $self->{cursor}, 0, @$entries ? $#$entries : 0 );
+        $self->{cursor} = Deed::Util::clamp( $self->{cursor}, 0, @$entries ? $#$entries : 0 );
         $self->_fix_scroll;
         return 1;
     }
@@ -294,8 +297,8 @@ package DiredMM::Model {
 
     sub goto_parent {
         my ($self) = @_;
-        my $child = DiredMM::Util::basename( $self->{cwd} );
-        my $par   = DiredMM::Util::parent_dir( $self->{cwd} );
+        my $child = Deed::Util::basename( $self->{cwd} );
+        my $par   = Deed::Util::parent_dir( $self->{cwd} );
         return if $par eq $self->{cwd};
         $self->{cwd} = $par;
         $self->reload;
@@ -308,6 +311,33 @@ package DiredMM::Model {
             $i++;
         }
         $self->_fix_scroll;
+    }
+
+    sub select_search_match {
+        my ( $self, $query, %args ) = @_;
+        return undef unless defined $query && length $query;
+
+        my $start = $args{start};
+        $start = 0 unless defined($start) && looks_like_number($start);
+
+        my @indices = 0 .. $#{ $self->{entries} };
+        if (@indices) {
+            $start = 0 if $start < 0;
+            $start = @indices if $start > @indices;
+            @indices = ( $start .. $#indices, 0 .. $start - 1 );
+        }
+
+        my $needle = lc $query;
+        for my $i (@indices) {
+            my $entry = $self->{entries}[$i];
+            next unless index( lc( $entry->name ), $needle ) >= 0;
+            $self->{cursor} = $i;
+            $self->_fix_scroll;
+            $self->{last_search} = $query;
+            return $entry;
+        }
+
+        return undef;
     }
 
     sub enter_current {
@@ -367,7 +397,7 @@ package DiredMM::Model {
         my @flagged = grep { $_->del_flag } @{ $self->{entries} };
         my @deleted;
         for my $e (@flagged) {
-            DiredMM::FS::delete_path( $e->path );
+            Deed::FS::delete_path( $e->path );
             push @deleted, $e->path;
         }
         $self->reload;
@@ -380,7 +410,7 @@ package DiredMM::Model {
         @src = ( $self->current_entry ) unless @src;
         my @copied;
         for my $e (@src) {
-            push @copied, DiredMM::FS::copy_path( $e->path, $dest_dir );
+            push @copied, Deed::FS::copy_path( $e->path, $dest_dir );
         }
         $self->reload;
         return \@copied;
@@ -396,8 +426,8 @@ package DiredMM::Model {
         if ( @src > 1 ) {
             die "destination is not a directory" unless -d $dest;
             for my $e (@src) {
-                my $target = DiredMM::Util::join_path( $dest, $e->name );
-                push @renamed, DiredMM::FS::rename_path( $e->path, $target );
+                my $target = Deed::Util::join_path( $dest, $e->name );
+                push @renamed, Deed::FS::rename_path( $e->path, $target );
             }
         }
         else {
@@ -405,10 +435,10 @@ package DiredMM::Model {
             my $target   = $dest;
 
             if ( -d $dest ) {
-                $target = DiredMM::Util::join_path( $dest, $src[0]->name );
+                $target = Deed::Util::join_path( $dest, $src[0]->name );
             }
 
-            push @renamed, DiredMM::FS::rename_path( $src_path, $target );
+            push @renamed, Deed::FS::rename_path( $src_path, $target );
         }
 
         $self->reload;
@@ -418,8 +448,8 @@ package DiredMM::Model {
     sub make_directory {
         my ( $self, $name ) = @_;
         die "directory name is empty" unless defined $name && length $name;
-        my $path = DiredMM::Util::join_path( $self->{cwd}, $name );
-        DiredMM::FS::make_dir($path);
+        my $path = Deed::Util::join_path( $self->{cwd}, $name );
+        Deed::FS::make_dir($path);
         $self->reload;
         return $path;
     }
@@ -442,11 +472,11 @@ package DiredMM::Model {
             $self->{top} = $self->{cursor} - $body + 1;
         }
 
-        $self->{top} = DiredMM::Util::clamp( $self->{top}, 0, $max_top );
+        $self->{top} = Deed::Util::clamp( $self->{top}, 0, $max_top );
     }
 }
 
-package DiredMM::View {
+package Deed::View {
     use strict;
     use warnings;
 
@@ -466,7 +496,7 @@ package DiredMM::View {
         $out .= "\e[?25l";     # hide cursor
         $out .= "\e[H\e[2J";   # home + clear
 
-        my $title = 'dired--  ' . $model->cwd;
+        my $title = 'deed  ' . $model->cwd;
         $out .= _line( $title, $cols ) . "\n";
 
         my $entries = $model->entries;
@@ -481,7 +511,7 @@ package DiredMM::View {
                 my $type = $e->is_dir   ? '/' : ' ';
                 my $name = $e->name . $type;
                 my $line = sprintf( "%s %s", $mark, $name );
-                $line = DiredMM::Util::shorten( $line, $cols );
+                $line = Deed::Util::shorten( $line, $cols );
                 if ( $idx == $cur ) {
                     $out .= "\e[7m" . _line( $line, $cols ) . "\e[0m\n";
                 }
@@ -503,15 +533,15 @@ package DiredMM::View {
     sub _line {
         my ( $s, $cols ) = @_;
         $s = '' unless defined $s;
-        my $w = DiredMM::Util::visible_width($s);
+        my $w = Deed::Util::visible_width($s);
         if ( $w < $cols ) {
             return $s . ( ' ' x ( $cols - $w ) );
         }
-        return DiredMM::Util::shorten( $s, $cols );
+        return Deed::Util::shorten( $s, $cols );
     }
 }
 
-package DiredMM::Input {
+package Deed::Input {
     use strict;
     use warnings;
     use Term::ReadKey;
@@ -520,6 +550,7 @@ package DiredMM::Input {
         my $k = ReadKey(0);
         return undef unless defined $k;
 
+        return 'ctrl-s'    if $k eq "\x13";
         return 'enter'     if $k eq "\r" || $k eq "\n";
         return 'backspace' if $k eq "\x7f" || $k eq "\x08";
         return 'pageup'    if $k eq "\e[5~";
@@ -574,7 +605,7 @@ package DiredMM::Input {
     }
 }
 
-package DiredMM::App {
+package Deed::App {
     use strict;
     use warnings;
     use Term::ReadKey;
@@ -582,10 +613,11 @@ package DiredMM::App {
     sub new {
         my ( $class, %args ) = @_;
         my $self = bless {
-            model  => DiredMM::Model->new( cwd => $args{cwd} ),
-            view   => DiredMM::View->new,
+            model  => Deed::Model->new( cwd => $args{cwd} ),
+            view   => Deed::View->new,
             editor => $ENV{VISUAL} || $ENV{EDITOR} || 'vi',
             quit   => 0,
+            repeat_search => 0,
         }, $class;
         return $self;
     }
@@ -599,16 +631,16 @@ package DiredMM::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, m/u/t marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
+            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, Ctrl-S search/repeat, m/u/t marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
         );
         $self->_draw;
 
         while ( !$self->{quit} ) {
-            my $k = DiredMM::Input::read_key();
+            my $k = Deed::Input::read_key();
             next unless defined $k;
             eval { $self->_dispatch($k) };
             if ($@) {
-                $self->{model}->set_message( 'Error: ' . DiredMM::Util::fmt_error($@) );
+                $self->{model}->set_message( 'Error: ' . Deed::Util::fmt_error($@) );
             }
             $self->_draw unless $self->{quit};
         }
@@ -620,6 +652,7 @@ package DiredMM::App {
     sub _dispatch {
         my ( $self, $k ) = @_;
         my $m = $self->{model};
+        $self->{repeat_search} = 0 if $k ne 'ctrl-s';
 
         if ( $k eq 'n' || $k eq 'down' ) {
             $m->move_down;
@@ -635,6 +668,34 @@ package DiredMM::App {
         }
         elsif ( $k eq '^' ) {
             $m->goto_parent;
+        }
+        elsif ( $k eq 'ctrl-s' ) {
+            my $query;
+            my $start = 0;
+
+            if ( $self->{repeat_search} && length $m->last_search ) {
+                $query = $m->last_search;
+                $start = $m->cursor + 1;
+            }
+            else {
+                $query = Deed::Input::prompt_line('Search');
+                if ( !defined $query || $query eq '' ) {
+                    $m->set_message('Search canceled');
+                    $self->{repeat_search} = 0;
+                    return;
+                }
+            }
+
+            my $entry = $m->select_search_match( $query, start => $start );
+            if ($entry) {
+                my $kind = $entry->is_dir ? 'directory' : 'file';
+                $m->set_message( "Found $kind: " . $entry->name );
+                $self->{repeat_search} = 1;
+            }
+            else {
+                $m->set_message("No match: $query");
+                $self->{repeat_search} = 0;
+            }
         }
         elsif ( $k eq 'enter' ) {
             my ( $kind, $path ) = $m->enter_current;
@@ -665,7 +726,7 @@ package DiredMM::App {
                 $m->set_message('No deletions flagged');
             }
             else {
-                my $ok = DiredMM::Input::prompt_yes_no("Delete $count item(s)?");
+                my $ok = Deed::Input::prompt_yes_no("Delete $count item(s)?");
                 if ($ok) {
                     my $deleted = $m->delete_flagged_entries;
                     $m->set_message( 'Deleted ' . scalar(@$deleted) . ' item(s)' );
@@ -676,7 +737,7 @@ package DiredMM::App {
             }
         }
         elsif ( $k eq 'C' ) {
-            my $dest = DiredMM::Input::prompt_line( 'Copy to directory', default => $m->cwd );
+            my $dest = Deed::Input::prompt_line( 'Copy to directory', default => $m->cwd );
             if ( !defined $dest || $dest eq '' ) {
                 $m->set_message('Copy canceled');
             }
@@ -686,7 +747,7 @@ package DiredMM::App {
             }
         }
         elsif ( $k eq 'R' ) {
-            my $dest = DiredMM::Input::prompt_line( 'Rename to', default => $m->cwd );
+            my $dest = Deed::Input::prompt_line( 'Rename to', default => $m->cwd );
             if ( !defined $dest || $dest eq '' ) {
                 $m->set_message('Rename canceled');
             }
@@ -696,7 +757,7 @@ package DiredMM::App {
             }
         }
         elsif ( $k eq '+' ) {
-            my $name = DiredMM::Input::prompt_line('Create directory');
+            my $name = Deed::Input::prompt_line('Create directory');
             if ( !defined $name || $name eq '' ) {
                 $m->set_message('Create directory canceled');
             }
@@ -752,9 +813,79 @@ package main {
 
     unless (caller) {
         my $start_dir = shift @ARGV;
-        my $app = DiredMM::App->new( defined($start_dir) ? ( cwd => $start_dir ) : () );
+        my $app = Deed::App->new( defined($start_dir) ? ( cwd => $start_dir ) : () );
         exit $app->run;
     }
 }
 
 __END__
+=head1 NAME
+
+deed - DEED Edits Every Directory
+
+=head1 SYNOPSIS
+
+  deed [DIRECTORY]
+
+=head1 DESCRIPTION
+
+Deed is a compact terminal directory editor. It shows the current
+directory, lets you move through entries, open files in your editor,
+copy or rename selections, create directories, and flag items for
+deletion.
+
+If DIRECTORY is omitted, deed starts in the current working directory.
+
+=head1 KEYS
+
+=over 4
+
+=item * C<n> / down arrow
+
+Move to the next entry.
+
+=item * C<p> / up arrow
+
+Move to the previous entry.
+
+=item * C<RET>
+
+Enter a directory or open the current file in C<$VISUAL>, C<$EDITOR>, or
+C<vi>.
+
+=item * C<SPC> / C<DEL>
+
+Page down or page up.
+
+=item * C<^>
+
+Go to the parent directory.
+
+=item * C<Ctrl-S>
+
+Search case-insensitively for a file or directory name substring in the
+current listing. Press it again immediately to jump to the next match.
+
+=item * C<m>, C<u>, C<t>
+
+Mark, unmark, or toggle marked entries.
+
+=item * C<d>, C<x>
+
+Flag the current entry for deletion, then execute flagged deletions.
+
+=item * C<C>, C<R>, C<+>
+
+Copy, rename, or create a directory.
+
+=item * C<g>, C<q>
+
+Refresh the listing or quit.
+
+=back
+
+=head1 TAGLINE
+
+DEED Edits Every Directory.
+
+=cut

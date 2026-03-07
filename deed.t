@@ -7,7 +7,7 @@ use File::Spec;
 use Cwd qw(abs_path);
 use FindBin qw($Bin);
 
-my $prog = File::Spec->catfile( $Bin, 'dired.pl' );
+my $prog = File::Spec->catfile( $Bin, 'deed.pl' );
 
 require_ok($prog) or BAIL_OUT("Could not load $prog");
 
@@ -55,7 +55,7 @@ sub set_cursor_to_name {
 
 sub new_app {
     my ($cwd) = @_;
-    return DiredMM::App->new( cwd => $cwd );
+    return Deed::App->new( cwd => $cwd );
 }
 
 my $tmp = tempdir( CLEANUP => 1 );
@@ -74,29 +74,29 @@ write_file( $file_b, "beta\n" );
 write_file( p( $dir_a, 'nested.txt' ), "nested\n" );
 
 subtest 'util helpers' => sub {
-    is( DiredMM::Util::clamp( 5, 1, 10 ), 5, 'clamp keeps value in range' );
-    is( DiredMM::Util::clamp( 0, 1, 10 ), 1, 'clamp raises low value' );
-    is( DiredMM::Util::clamp( 99, 1, 10 ), 10, 'clamp lowers high value' );
+    is( Deed::Util::clamp( 5, 1, 10 ), 5, 'clamp keeps value in range' );
+    is( Deed::Util::clamp( 0, 1, 10 ), 1, 'clamp raises low value' );
+    is( Deed::Util::clamp( 99, 1, 10 ), 10, 'clamp lowers high value' );
 
-    is( DiredMM::Util::shorten( 'abc', 5 ), 'abc', 'shorten leaves short string alone' );
-    is( DiredMM::Util::shorten( 'abcdef', 4 ), "abc…", 'shorten truncates with ellipsis' );
-    is( DiredMM::Util::shorten( 'abcdef', 0 ), '', 'shorten handles zero width' );
+    is( Deed::Util::shorten( 'abc', 5 ), 'abc', 'shorten leaves short string alone' );
+    is( Deed::Util::shorten( 'abcdef', 4 ), "abc…", 'shorten truncates with ellipsis' );
+    is( Deed::Util::shorten( 'abcdef', 0 ), '', 'shorten handles zero width' );
 
     like(
-        DiredMM::Util::parent_dir($dir_a),
+        Deed::Util::parent_dir($dir_a),
         qr/\Q$root\E\z/,
         'parent_dir returns containing directory'
     );
 
     is(
-        DiredMM::Util::basename($file_a),
+        Deed::Util::basename($file_a),
         'afile.txt',
         'basename returns final path component'
     );
 };
 
 subtest 'filesystem listing sorts dirs first then names' => sub {
-    my $entries = DiredMM::FS::list_dir($root);
+    my $entries = Deed::FS::list_dir($root);
     my $got = names($entries);
     is_deeply(
         $got,
@@ -109,7 +109,7 @@ subtest 'filesystem listing sorts dirs first then names' => sub {
 };
 
 subtest 'model loads cwd and current entry' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
     is( $m->cwd, $root, 'cwd initialized' );
     is( $m->cursor, 0, 'cursor starts at 0' );
     is( $m->top, 0, 'top starts at 0' );
@@ -117,7 +117,7 @@ subtest 'model loads cwd and current entry' => sub {
 };
 
 subtest 'up/down movement clamps at edges' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
 
     $m->move_up;
     is( $m->cursor, 0, 'move_up at top stays at top' );
@@ -135,7 +135,7 @@ subtest 'page up and page down adjust cursor and scroll' => sub {
         write_file( p( $page_root, sprintf( 'file%02d.txt', $i ) ), "$i\n" );
     }
 
-    my $m = DiredMM::Model->new( cwd => $page_root );
+    my $m = Deed::Model->new( cwd => $page_root );
     $m->set_screen_rows(10);
 
     $m->page_down;
@@ -149,7 +149,7 @@ subtest 'page up and page down adjust cursor and scroll' => sub {
 };
 
 subtest 'enter_current descends into directory' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'adir' );
 
     my ( $kind, $path ) = $m->enter_current;
@@ -160,7 +160,7 @@ subtest 'enter_current descends into directory' => sub {
 };
 
 subtest 'enter_current returns file for regular file' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
 
     my ( $kind, $path ) = $m->enter_current;
@@ -170,7 +170,7 @@ subtest 'enter_current returns file for regular file' => sub {
 };
 
 subtest 'goto_parent returns to parent and selects previous child' => sub {
-    my $m = DiredMM::Model->new( cwd => $dir_a );
+    my $m = Deed::Model->new( cwd => $dir_a );
     is( $m->cwd, $dir_a, 'starting cwd is child dir' );
 
     $m->goto_parent;
@@ -178,8 +178,16 @@ subtest 'goto_parent returns to parent and selects previous child' => sub {
     is( $m->current_entry->name, 'adir', 'cursor lands on former child entry' );
 };
 
+subtest 'select_search_match uses case-insensitive substring matching' => sub {
+    my $m = Deed::Model->new( cwd => $root );
+
+    my $entry = $m->select_search_match('FILE.TXT');
+    is( $entry->name, 'afile.txt', 'returns the first substring match' );
+    is( $m->current_entry->name, 'afile.txt', 'cursor moves to the matched entry' );
+};
+
 subtest 'mark, unmark, and delete flag update entry state' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
 
     $m->mark_current;
@@ -196,7 +204,7 @@ subtest 'mark, unmark, and delete flag update entry state' => sub {
 };
 
 subtest 'marked_entries returns all marked rows' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
     $m->mark_current;
     set_cursor_to_name( $m, 'bfile.txt' );
@@ -211,7 +219,7 @@ subtest 'marked_entries returns all marked rows' => sub {
 };
 
 subtest 'toggle_marks flips marks across the whole listing' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
     $m->mark_current;
     set_cursor_to_name( $m, 'bfile.txt' );
@@ -234,7 +242,7 @@ subtest 'copy_marked_or_current_to copies current file when nothing marked' => s
     my $src = p( $src_dir, 'one.txt' );
     write_file( $src, 'one-content\n' );
 
-    my $m = DiredMM::Model->new( cwd => $src_dir );
+    my $m = Deed::Model->new( cwd => $src_dir );
     my $copied = $m->copy_marked_or_current_to($dst_dir);
 
     is( scalar(@$copied), 1, 'one file copied' );
@@ -252,7 +260,7 @@ subtest 'copy_marked_or_current_to copies all marked files' => sub {
     write_file( p( $src_dir, 'b.txt' ), 'B' );
     write_file( p( $src_dir, 'c.txt' ), 'C' );
 
-    my $m = DiredMM::Model->new( cwd => $src_dir );
+    my $m = Deed::Model->new( cwd => $src_dir );
     set_cursor_to_name( $m, 'a.txt' );
     $m->mark_current;
     set_cursor_to_name( $m, 'c.txt' );
@@ -271,7 +279,7 @@ subtest 'rename_marked_or_current_to renames current file' => sub {
     mkdir $src_dir or die;
     write_file( p( $src_dir, 'old.txt' ), 'old' );
 
-    my $m = DiredMM::Model->new( cwd => $src_dir );
+    my $m = Deed::Model->new( cwd => $src_dir );
     my $renamed = $m->rename_marked_or_current_to( p( $src_dir, 'new.txt' ) );
 
     is( scalar(@$renamed), 1, 'one file renamed' );
@@ -288,7 +296,7 @@ subtest 'rename_marked_or_current_to moves marked files into directory' => sub {
     write_file( p( $src_dir, 'a.txt' ), 'A' );
     write_file( p( $src_dir, 'b.txt' ), 'B' );
 
-    my $m = DiredMM::Model->new( cwd => $src_dir );
+    my $m = Deed::Model->new( cwd => $src_dir );
     set_cursor_to_name( $m, 'a.txt' );
     $m->mark_current;
     set_cursor_to_name( $m, 'b.txt' );
@@ -305,7 +313,7 @@ subtest 'rename_marked_or_current_to moves marked files into directory' => sub {
 
 subtest 'make_directory creates a child directory and reloads' => sub {
     my $mkdir_root = tempdir( CLEANUP => 1 );
-    my $m = DiredMM::Model->new( cwd => $mkdir_root );
+    my $m = Deed::Model->new( cwd => $mkdir_root );
     my $expected = p( $m->cwd, 'newdir' );
 
     my $path = $m->make_directory('newdir');
@@ -320,7 +328,7 @@ subtest 'delete_flagged_entries deletes flagged files and reloads' => sub {
     write_file( p( $del_root, 'keep.txt' ), 'keep' );
     write_file( p( $del_root, 'drop.txt' ), 'drop' );
 
-    my $m = DiredMM::Model->new( cwd => $del_root );
+    my $m = Deed::Model->new( cwd => $del_root );
     set_cursor_to_name( $m, 'drop.txt' );
     $m->flag_delete_current;
 
@@ -332,7 +340,7 @@ subtest 'delete_flagged_entries deletes flagged files and reloads' => sub {
 };
 
 subtest 'reload preserves marks and delete flags for surviving entries' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
     $m->mark_current;
     set_cursor_to_name( $m, 'bfile.txt' );
@@ -347,15 +355,15 @@ subtest 'reload preserves marks and delete flags for surviving entries' => sub {
 };
 
 subtest 'view render includes cwd, marks, and cursor highlight' => sub {
-    my $m = DiredMM::Model->new( cwd => $root );
+    my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
     $m->mark_current;
     $m->set_message('status here');
 
-    my $view = DiredMM::View->new;
+    my $view = Deed::View->new;
     my $screen = $view->render( $m, cols => 200, rows => 8 );
 
-    like( $screen, qr/dired--\s+\Q$root\E/, 'render includes header cwd' );
+    like( $screen, qr/deed\s+\Q$root\E/, 'render includes header cwd' );
     like( $screen, qr/\* afile\.txt/, 'render includes mark indicator' );
     like( $screen, qr/status here/, 'render includes status line' );
     like( $screen, qr/\e\[7m/, 'render uses inverse-video for cursor line' );
@@ -407,6 +415,72 @@ subtest 'app dispatch uses caret for parent directory' => sub {
     is( $m->current_entry->name, 'adir', 'caret selects former child entry' );
 };
 
+subtest 'app dispatch uses ctrl-s for substring search' => sub {
+    my $app = new_app($root);
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return 'BFI' };
+
+    $app->_dispatch('ctrl-s');
+    is( $app->{model}->current_entry->name, 'bfile.txt', 'ctrl-s jumps to substring match' );
+    like( $app->{model}->message, qr/\AFound file: bfile\.txt\z/, 'ctrl-s sets found status message' );
+};
+
+subtest 'app dispatch repeats ctrl-s search on the next match' => sub {
+    my $search_root = tempdir( CLEANUP => 1 );
+    write_file( p( $search_root, 'deed.pl' ), '1' );
+    write_file( p( $search_root, 'deed.t' ), '2' );
+    write_file( p( $search_root, 'notes.txt' ), '3' );
+    my $app = new_app($search_root);
+    my $calls = 0;
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub {
+        $calls++;
+        die 'prompt_line should only be called for the first ctrl-s' if $calls > 1;
+        return 'DEE';
+    };
+
+    $app->_dispatch('ctrl-s');
+    is( $app->{model}->current_entry->name, 'deed.pl', 'first ctrl-s finds the first match' );
+
+    $app->_dispatch('ctrl-s');
+    is( $app->{model}->current_entry->name, 'deed.t', 'second ctrl-s advances to the next match' );
+    is( $calls, 1, 'repeat search reuses the previous query without prompting' );
+};
+
+subtest 'app dispatch resets repeated ctrl-s after another key' => sub {
+    my $search_root = tempdir( CLEANUP => 1 );
+    write_file( p( $search_root, 'deed.pl' ), '1' );
+    write_file( p( $search_root, 'deed.t' ), '2' );
+    write_file( p( $search_root, 'notes.txt' ), '3' );
+    my $app = new_app($search_root);
+    my @queries = ( 'dee', 'note' );
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return shift @queries };
+
+    $app->_dispatch('ctrl-s');
+    is( $app->{model}->current_entry->name, 'deed.pl', 'first search finds deed.pl' );
+
+    $app->_dispatch('n');
+    $app->_dispatch('ctrl-s');
+    is( $app->{model}->current_entry->name, 'notes.txt', 'ctrl-s prompts for a new search after another key' );
+};
+
+subtest 'app dispatch reports missing ctrl-s search matches' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return 'zzz' };
+
+    $app->_dispatch('ctrl-s');
+    is( $m->current_entry->name, 'afile.txt', 'missing search leaves cursor in place' );
+    like( $m->message, qr/\ANo match: zzz\z/, 'ctrl-s reports missing substring match' );
+};
+
 subtest 'app dispatch uses uppercase C for copy' => sub {
     my $copy_root = tempdir( CLEANUP => 1 );
     my $src_dir   = p( $copy_root, 'src' );
@@ -418,7 +492,7 @@ subtest 'app dispatch uses uppercase C for copy' => sub {
     my $app = new_app($src_dir);
 
     no warnings 'redefine';
-    local *DiredMM::Input::prompt_line = sub { return $dst_dir; };
+    local *Deed::Input::prompt_line = sub { return $dst_dir; };
 
     $app->_dispatch('C');
     ok( -f p( $dst_dir, 'copyme.txt' ), 'C copies current file' );
@@ -436,7 +510,7 @@ subtest 'app dispatch rejects lowercase c' => sub {
     my $app = new_app($src_dir);
 
     no warnings 'redefine';
-    local *DiredMM::Input::prompt_line = sub { die 'prompt_line should not be called for lowercase c' };
+    local *Deed::Input::prompt_line = sub { die 'prompt_line should not be called for lowercase c' };
 
     $app->_dispatch('c');
     ok( !-e p( $dst_dir, 'copyme.txt' ), 'lowercase c does not copy' );
@@ -466,7 +540,7 @@ subtest 'app dispatch uses R for rename' => sub {
     my $app = new_app($src_dir);
 
     no warnings 'redefine';
-    local *DiredMM::Input::prompt_line = sub { return p( $src_dir, 'new.txt' ) };
+    local *Deed::Input::prompt_line = sub { return p( $src_dir, 'new.txt' ) };
 
     $app->_dispatch('R');
     ok( -f p( $src_dir, 'new.txt' ), 'R renames current file' );
@@ -479,7 +553,7 @@ subtest 'app dispatch uses plus for mkdir' => sub {
     my $expected = p( $app->{model}->cwd, 'newdir' );
 
     no warnings 'redefine';
-    local *DiredMM::Input::prompt_line = sub { return 'newdir' };
+    local *Deed::Input::prompt_line = sub { return 'newdir' };
 
     $app->_dispatch('+');
     ok( -d p( $mkdir_root, 'newdir' ), 'plus creates directory' );

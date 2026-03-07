@@ -1,9 +1,9 @@
-EXE := dired
+EXE := deed
 
 all: install
 
 tidy:
-	perltidy -b $(EXE).pl dired_minus_minus.t
+	perltidy -b $(EXE).pl deed.t
 
 readme:
 	podselect $(EXE).pl > README.pod
@@ -33,10 +33,10 @@ winstall: bat
 	mv $(EXE).pl.bat $(HOME)/bin/ 
 
 test:
-	prove -lv dired_minus_minus.t
+	prove -lv deed.t
 
 clean:
 	@rm *{.tdy,~,.bak,.patch} >/dev/null 2>&1 || true
-	@rm dired_minus_minus.t.bak >/dev/null 2>&1 || true
+	@rm deed.t.bak >/dev/null 2>&1 || true
 
 # eof

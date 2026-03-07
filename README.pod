@@ -1,0 +1,64 @@
+=head1 SYNOPSIS
+
+  deed [DIRECTORY]
+
+=head1 DESCRIPTION
+
+Deed is a compact terminal directory editor. It shows the current
+directory, lets you move through entries, open files in your editor,
+copy or rename selections, create directories, and flag items for
+deletion.
+
+If DIRECTORY is omitted, deed starts in the current working directory.
+
+=head1 KEYS
+
+=over 4
+
+=item * C<n> / down arrow
+
+Move to the next entry.
+
+=item * C<p> / up arrow
+
+Move to the previous entry.
+
+=item * C<RET>
+
+Enter a directory or open the current file in C<$VISUAL>, C<$EDITOR>, or
+C<vi>.
+
+=item * C<SPC> / C<DEL>
+
+Page down or page up.
+
+=item * C<^>
+
+Go to the parent directory.
+
+=item * C<Ctrl-S>
+
+Search case-insensitively for a file or directory name substring in the
+current listing. Press it again immediately to jump to the next match.
+
+=item * C<m>, C<u>, C<t>
+
+Mark, unmark, or toggle marked entries.
+
+=item * C<d>, C<x>
+
+Flag the current entry for deletion, then execute flagged deletions.
+
+=item * C<C>, C<R>, C<+>
+
+Copy, rename, or create a directory.
+
+=item * C<g>, C<q>
+
+Refresh the listing or quit.
+
+=back
+
+=head1 TAGLINE
+
+DEED Edits Every Directory.

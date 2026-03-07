@@ -945,28 +945,37 @@ package main {
 }
 
 __END__
+
 =head1 NAME
 
 deed - DEED Edits Every Directory
 
 =head1 SYNOPSIS
 
-  deed [--cwd-file FILE] [DIRECTORY]
+    deed [--cwd-file FILE] [DIRECTORY]
 
 =head1 DESCRIPTION
 
-Deed is a compact terminal directory editor. It shows the current
+Deed is a terminal directory editor inspired by Emacs' C<dired> and
+similar historical programs of that name. It also takes inspiration
+from C<vifm>, C<ranger>, and others of that ilk. It shows the current
 directory, lets you move through entries, open files in your editor,
 copy or rename selections, create directories, and flag items for
 deletion.
 
-If DIRECTORY is omitted, deed starts in the current working directory.
-While you browse, deed changes its own process working directory to the
-directory currently shown on screen.
+If the I<DIRECTORY> argument is omitted, C<deed> starts in the
+current working directory.  While you browse, C<deed> changes its
+own process working directory to the directory currently shown on
+screen, to enable natural use of various commands like C<!> (run
+shell command), about which see more below.
+
+Although it started life inspired by the author's heavy historical
+usage of the Emacs implementation of this concept, its keybindings
+are currently more C<vi>-inspired.
 
 =head1 KEYS
 
-=over 4
+=over
 
 =item * C<j> / down arrow
 
@@ -978,8 +987,8 @@ Move to the previous entry.
 
 =item * C<RET>
 
-Enter a directory or open the current file in C<$VISUAL>, C<$EDITOR>, or
-C<vi>.
+Enter a directory or open the current file in C<$VISUAL>, C<$EDITOR>,
+or C<vi>.
 
 =item * C<Ctrl-F> / C<Ctrl-B>
 
@@ -991,8 +1000,8 @@ Go to the parent directory.
 
 =item * C</>
 
-Search case-insensitively for a file or directory name substring in the
-current listing.
+Search case-insensitively for a file or directory name substring
+in the current listing.
 
 =item * C<n>
 
@@ -1022,27 +1031,43 @@ Refresh the listing or quit.
 
 =back
 
-=head1 SHELL INTEGRATION
+=head1 Known Limitations
 
-An external program cannot directly change the working directory of the
-parent shell that launched it. To land in the final browsed directory
-after deed exits, wrap it in a shell function that uses C<--cwd-file>:
+There exists a known limitation that, although C<deed> changes its
+own process's C<$CWD> as it operates, it cannot change the current
+working directory of the calling process (i.e., the UNIX shell).
+Therefore, when you exit C<deed>, you will "awake" once again in
+the directory where you first invoked it, no matter how much movement
+occurred during your session.
 
-  deed() {
-      local tmp status dir
-      tmp=$(mktemp "${TMPDIR:-/tmp}/deed.cwd.XXXXXX") || return
-      command deed --cwd-file "$tmp" "$@"
-      status=$?
-      if [ -s "$tmp" ]; then
-          dir=$(cat "$tmp")
-          [ -n "$dir" ] && builtin cd -- "$dir"
-      fi
-      rm -f "$tmp"
-      return $status
-  }
+This is because an external program cannot directly change the
+working directory of the parent shell that launched it. The workaround
+is as follows: to land in the final browsed directory after deed
+exits, wrap it in a shell function that uses C<--cwd-file>:
 
-=head1 TAGLINE
+    deed() {
+        local tmp status dir
+        tmp=$(mktemp "${TMPDIR:-/tmp}/deed.cwd.XXXXXX") || return
+        command deed --cwd-file "$tmp" "$@"
+        status=$?
+        if [ -s "$tmp" ]; then
+            dir=$(cat "$tmp")
+            [ -n "$dir" ] && builtin cd -- "$dir"
+        fi
+        rm -f "$tmp"
+        return $status
+    }
 
-DEED Edits Every Directory.
+=head1 AUTHOR
+
+Richard Loveland L<mailto:r@rmloveland.com>
+
+=head1 LICENSE
+
+This software is copyright (c) 2026 by Rich Loveland
+
+This is free software; you can redistribute it and/or modify it
+under the same terms as the Perl 5 programming language system
+itself.
 
 =cut

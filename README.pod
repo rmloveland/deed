@@ -1,6 +1,6 @@
 =head1 SYNOPSIS
 
-  deed [DIRECTORY]
+  deed [--cwd-file FILE] [DIRECTORY]
 
 =head1 DESCRIPTION
 
@@ -10,6 +10,8 @@ copy or rename selections, create directories, and flag items for
 deletion.
 
 If DIRECTORY is omitted, deed starts in the current working directory.
+While you browse, deed changes its own process working directory to the
+directory currently shown on screen.
 
 =head1 KEYS
 
@@ -59,6 +61,29 @@ Copy, rename, or create a directory.
 Refresh the listing or quit.
 
 =back
+
+=head1 SHELL INTEGRATION
+
+An external program cannot directly change the working directory of the
+parent shell that launched it. To land in the final browsed directory
+after deed exits, use C<--cwd-file> from a shell function or sourced
+wrapper. A standalone script is not enough, because it would run in its
+own child process and its C<cd> would not affect your interactive shell.
+
+Example shell function:
+
+  deed() {
+      local tmp status dir
+      tmp=$(mktemp "${TMPDIR:-/tmp}/deed.cwd.XXXXXX") || return
+      command deed --cwd-file "$tmp" "$@"
+      status=$?
+      if [ -s "$tmp" ]; then
+          dir=$(cat "$tmp")
+          [ -n "$dir" ] && builtin cd -- "$dir"
+      fi
+      rm -f "$tmp"
+      return $status
+  }
 
 =head1 TAGLINE
 

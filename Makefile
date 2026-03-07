@@ -17,7 +17,7 @@ install: test man
 	chmod 755 $$HOME/bin/$(EXE) && \
 	mv $(EXE).1 $(HOME)/local/share/man/man1
 
-man:
+man: readme
 	pod2man README.pod > $(EXE).1
 
 critique:

@@ -184,9 +184,8 @@ package Deed::Model {
     sub new {
         my ( $class, %args ) = @_;
         my $cwd = $args{cwd} // getcwd();
-        $cwd = abs_path($cwd) // $cwd;
         my $self = bless {
-            cwd          => $cwd,
+            cwd          => '',
             entries      => [],
             cursor       => 0,
             top          => 0,
@@ -195,6 +194,7 @@ package Deed::Model {
             last_error   => '',
             last_search  => '',
         }, $class;
+        $self->_set_cwd($cwd);
         $self->reload;
         return $self;
     }
@@ -264,6 +264,14 @@ package Deed::Model {
         return 1;
     }
 
+    sub _set_cwd {
+        my ( $self, $cwd ) = @_;
+        my $target = abs_path($cwd) // $cwd;
+        chdir($target) or die "chdir($target): $!";
+        $self->{cwd} = getcwd();
+        return $self->{cwd};
+    }
+
     sub move_up {
         my ($self) = @_;
         return unless @{ $self->{entries} };
@@ -300,7 +308,7 @@ package Deed::Model {
         my $child = Deed::Util::basename( $self->{cwd} );
         my $par   = Deed::Util::parent_dir( $self->{cwd} );
         return if $par eq $self->{cwd};
-        $self->{cwd} = $par;
+        $self->_set_cwd($par);
         $self->reload;
         my $i = 0;
         for my $e ( @{ $self->{entries} } ) {
@@ -344,7 +352,7 @@ package Deed::Model {
         my ($self) = @_;
         my $e = $self->current_entry or return ( 'none', undef );
         if ( $e->is_dir ) {
-            $self->{cwd} = $e->path;
+            $self->_set_cwd( $e->path );
             $self->{cursor} = 0;
             $self->{top}    = 0;
             $self->reload;
@@ -817,14 +825,78 @@ package Deed::App {
     }
 }
 
+package Deed::CLI {
+    use strict;
+    use warnings;
+
+    sub parse_args {
+        my (@args) = @_;
+        my %opts;
+
+        while (@args && $args[0] =~ /\A--/) {
+            my $arg = shift @args;
+            if ( $arg eq '--cwd-file' ) {
+                die "--cwd-file requires a path\n" unless @args;
+                $opts{cwd_file} = shift @args;
+            }
+            elsif ( $arg eq '--help' ) {
+                $opts{help} = 1;
+            }
+            else {
+                die "unknown option: $arg\n";
+            }
+        }
+
+        die "too many arguments\n" if @args > 1;
+        $opts{start_dir} = shift @args if @args;
+        return \%opts;
+    }
+
+    sub write_cwd_file {
+        my ( $path, $cwd ) = @_;
+        open my $fh, '>:raw', $path or die "open($path): $!";
+        print {$fh} $cwd, "\n";
+        close $fh or die "close($path): $!";
+        return $path;
+    }
+
+    sub print_usage {
+        print <<'EOF';
+Usage: deed [--cwd-file FILE] [DIRECTORY]
+
+  --cwd-file FILE  Write the final browsed directory to FILE on exit.
+  --help           Show this help text.
+EOF
+    }
+}
+
 package main {
     use strict;
     use warnings;
 
     unless (caller) {
-        my $start_dir = shift @ARGV;
-        my $app = Deed::App->new( defined($start_dir) ? ( cwd => $start_dir ) : () );
-        exit $app->run;
+        my $opts = eval { Deed::CLI::parse_args(@ARGV) };
+        if ($@) {
+            print STDERR 'Error: ' . Deed::Util::fmt_error($@) . "\n";
+            Deed::CLI::print_usage();
+            exit 2;
+        }
+
+        if ( $opts->{help} ) {
+            Deed::CLI::print_usage();
+            exit 0;
+        }
+
+        my $app = Deed::App->new(
+            defined( $opts->{start_dir} ) ? ( cwd => $opts->{start_dir} ) : ()
+        );
+        my $status = $app->run;
+
+        if ( defined $opts->{cwd_file} ) {
+            Deed::CLI::write_cwd_file( $opts->{cwd_file}, $app->{model}->cwd );
+        }
+
+        exit $status;
     }
 }
 
@@ -835,7 +907,7 @@ deed - DEED Edits Every Directory
 
 =head1 SYNOPSIS
 
-  deed [DIRECTORY]
+  deed [--cwd-file FILE] [DIRECTORY]
 
 =head1 DESCRIPTION
 
@@ -845,6 +917,8 @@ copy or rename selections, create directories, and flag items for
 deletion.
 
 If DIRECTORY is omitted, deed starts in the current working directory.
+While you browse, deed changes its own process working directory to the
+directory currently shown on screen.
 
 =head1 KEYS
 
@@ -894,6 +968,25 @@ Copy, rename, or create a directory.
 Refresh the listing or quit.
 
 =back
+
+=head1 SHELL INTEGRATION
+
+An external program cannot directly change the working directory of the
+parent shell that launched it. To land in the final browsed directory
+after deed exits, wrap it in a shell function that uses C<--cwd-file>:
+
+  deed() {
+      local tmp status dir
+      tmp=$(mktemp "${TMPDIR:-/tmp}/deed.cwd.XXXXXX") || return
+      command deed --cwd-file "$tmp" "$@"
+      status=$?
+      if [ -s "$tmp" ]; then
+          dir=$(cat "$tmp")
+          [ -n "$dir" ] && builtin cd -- "$dir"
+      fi
+      rm -f "$tmp"
+      return $status
+  }
 
 =head1 TAGLINE
 

@@ -4,12 +4,17 @@ use utf8;
 use Test::More;
 use File::Temp qw(tempdir);
 use File::Spec;
-use Cwd qw(abs_path);
+use Cwd qw(abs_path getcwd);
 use FindBin qw($Bin);
 
 my $prog = File::Spec->catfile( $Bin, 'deed.pl' );
 
 require_ok($prog) or BAIL_OUT("Could not load $prog");
+
+my $orig_cwd = getcwd();
+END {
+    chdir $orig_cwd if defined $orig_cwd && -d $orig_cwd;
+}
 
 sub p {
     return File::Spec->catfile(@_);
@@ -111,6 +116,7 @@ subtest 'filesystem listing sorts dirs first then names' => sub {
 subtest 'model loads cwd and current entry' => sub {
     my $m = Deed::Model->new( cwd => $root );
     is( $m->cwd, $root, 'cwd initialized' );
+    is( getcwd(), $root, 'process cwd follows model cwd' );
     is( $m->cursor, 0, 'cursor starts at 0' );
     is( $m->top, 0, 'top starts at 0' );
     is( $m->current_entry->name, 'adir', 'current entry starts at first row' );
@@ -172,10 +178,20 @@ subtest 'enter_current returns file for regular file' => sub {
 subtest 'goto_parent returns to parent and selects previous child' => sub {
     my $m = Deed::Model->new( cwd => $dir_a );
     is( $m->cwd, $dir_a, 'starting cwd is child dir' );
+    is( getcwd(), $dir_a, 'process cwd follows child dir' );
 
     $m->goto_parent;
     is( $m->cwd, $root, 'returned to parent directory' );
+    is( getcwd(), $root, 'process cwd returns to parent directory' );
     is( $m->current_entry->name, 'adir', 'cursor lands on former child entry' );
+};
+
+subtest 'enter_current updates the process cwd when changing directories' => sub {
+    my $m = Deed::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'adir' );
+
+    $m->enter_current;
+    is( getcwd(), $dir_a, 'enter_current changes the process cwd' );
 };
 
 subtest 'select_search_match uses case-insensitive substring matching' => sub {
@@ -562,6 +578,19 @@ subtest 'app dispatch uses uppercase U to unmark all files' => sub {
     ok( !grep( $_->marked, @{ $m->entries } ), 'U clears every mark' );
     set_cursor_to_name( $m, 'adir' );
     ok( $m->current_entry->del_flag, 'U leaves delete flags alone' );
+};
+
+subtest 'cli writes the final cwd for shell wrappers' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    my $tmpdir = tempdir( CLEANUP => 1 );
+    my $cwd_file = p( $tmpdir, 'cwd.txt' );
+
+    set_cursor_to_name( $m, 'adir' );
+    $app->_dispatch('enter');
+
+    Deed::CLI::write_cwd_file( $cwd_file, $m->cwd );
+    is( slurp_file($cwd_file), "$dir_a\n", 'cwd file stores the final browsed directory' );
 };
 
 subtest 'app dispatch uses R for rename' => sub {

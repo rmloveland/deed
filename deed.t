@@ -411,20 +411,20 @@ subtest 'app dispatch implements canonical navigation keys' => sub {
     my $m   = $app->{model};
     $m->set_screen_rows(10);
 
-    $app->_dispatch('n');
-    is( $m->cursor, 1, 'n moves to next line' );
+    $app->_dispatch('j');
+    is( $m->cursor, 1, 'j moves to next line' );
 
-    $app->_dispatch('p');
-    is( $m->cursor, 0, 'p moves to previous line' );
+    $app->_dispatch('k');
+    is( $m->cursor, 0, 'k moves to previous line' );
 
-    $app->_dispatch(' ');
-    ok( $m->cursor > 0, 'SPC pages down' );
-    ok( $m->top > 0, 'SPC updates scroll' );
+    $app->_dispatch('ctrl-f');
+    ok( $m->cursor > 0, 'Ctrl-F pages down' );
+    ok( $m->top > 0, 'Ctrl-F updates scroll' );
 
-    my $after_space = $m->cursor;
-    $app->_dispatch('delete');
-    ok( $m->cursor < $after_space, 'DEL pages up' );
-    is( $m->top, 0, 'DEL can return to the top' );
+    my $after_page = $m->cursor;
+    $app->_dispatch('ctrl-b');
+    ok( $m->cursor < $after_page, 'Ctrl-B pages up' );
+    is( $m->top, 0, 'Ctrl-B can return to the top' );
 };
 
 subtest 'app dispatch keeps arrow movement as temporary aliases' => sub {
@@ -447,60 +447,53 @@ subtest 'app dispatch uses caret for parent directory' => sub {
     is( $m->current_entry->name, 'adir', 'caret selects former child entry' );
 };
 
-subtest 'app dispatch uses ctrl-s for substring search' => sub {
+subtest 'app dispatch uses slash for substring search' => sub {
     my $app = new_app($root);
 
     no warnings 'redefine';
     local *Deed::Input::prompt_line = sub { return 'BFI' };
 
-    $app->_dispatch('ctrl-s');
-    is( $app->{model}->current_entry->name, 'bfile.txt', 'ctrl-s jumps to substring match' );
-    like( $app->{model}->message, qr/\AFound file: bfile\.txt\z/, 'ctrl-s sets found status message' );
+    $app->_dispatch('/');
+    is( $app->{model}->current_entry->name, 'bfile.txt', 'slash jumps to substring match' );
+    like( $app->{model}->message, qr/\AFound file: bfile\.txt\z/, 'slash sets found status message' );
 };
 
-subtest 'app dispatch repeats ctrl-s search on the next match' => sub {
+subtest 'app dispatch uses n to repeat the previous search' => sub {
     my $search_root = tempdir( CLEANUP => 1 );
     write_file( p( $search_root, 'deed.pl' ), '1' );
     write_file( p( $search_root, 'deed.t' ), '2' );
     write_file( p( $search_root, 'notes.txt' ), '3' );
     my $app = new_app($search_root);
-    my $calls = 0;
 
     no warnings 'redefine';
-    local *Deed::Input::prompt_line = sub {
-        $calls++;
-        die 'prompt_line should only be called for the first ctrl-s' if $calls > 1;
-        return 'DEE';
-    };
+    local *Deed::Input::prompt_line = sub { return 'DEE' };
 
-    $app->_dispatch('ctrl-s');
-    is( $app->{model}->current_entry->name, 'deed.pl', 'first ctrl-s finds the first match' );
-
-    $app->_dispatch('ctrl-s');
-    is( $app->{model}->current_entry->name, 'deed.t', 'second ctrl-s advances to the next match' );
-    is( $calls, 1, 'repeat search reuses the previous query without prompting' );
-};
-
-subtest 'app dispatch resets repeated ctrl-s after another key' => sub {
-    my $search_root = tempdir( CLEANUP => 1 );
-    write_file( p( $search_root, 'deed.pl' ), '1' );
-    write_file( p( $search_root, 'deed.t' ), '2' );
-    write_file( p( $search_root, 'notes.txt' ), '3' );
-    my $app = new_app($search_root);
-    my @queries = ( 'dee', 'note' );
-
-    no warnings 'redefine';
-    local *Deed::Input::prompt_line = sub { return shift @queries };
-
-    $app->_dispatch('ctrl-s');
-    is( $app->{model}->current_entry->name, 'deed.pl', 'first search finds deed.pl' );
+    $app->_dispatch('/');
+    is( $app->{model}->current_entry->name, 'deed.pl', 'first slash finds the first match' );
 
     $app->_dispatch('n');
-    $app->_dispatch('ctrl-s');
-    is( $app->{model}->current_entry->name, 'notes.txt', 'ctrl-s prompts for a new search after another key' );
+    is( $app->{model}->current_entry->name, 'deed.t', 'n advances to the next match' );
 };
 
-subtest 'app dispatch reports missing ctrl-s search matches' => sub {
+subtest 'app dispatch uses n from the current cursor position without re-prompting' => sub {
+    my $search_root = tempdir( CLEANUP => 1 );
+    write_file( p( $search_root, 'deed.pl' ), '1' );
+    write_file( p( $search_root, 'deed.t' ), '2' );
+    write_file( p( $search_root, 'notes.txt' ), '3' );
+    my $app = new_app($search_root);
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return 'dee' };
+
+    $app->_dispatch('/');
+    is( $app->{model}->current_entry->name, 'deed.pl', 'first search finds deed.pl' );
+
+    $app->_dispatch('j');
+    $app->_dispatch('n');
+    is( $app->{model}->current_entry->name, 'deed.pl', 'n searches from the current cursor position after another key' );
+};
+
+subtest 'app dispatch reports missing slash search matches' => sub {
     my $app = new_app($root);
     my $m   = $app->{model};
     set_cursor_to_name( $m, 'afile.txt' );
@@ -508,9 +501,16 @@ subtest 'app dispatch reports missing ctrl-s search matches' => sub {
     no warnings 'redefine';
     local *Deed::Input::prompt_line = sub { return 'zzz' };
 
-    $app->_dispatch('ctrl-s');
+    $app->_dispatch('/');
     is( $m->current_entry->name, 'afile.txt', 'missing search leaves cursor in place' );
-    like( $m->message, qr/\ANo match: zzz\z/, 'ctrl-s reports missing substring match' );
+    like( $m->message, qr/\ANo match: zzz\z/, 'slash reports missing substring match' );
+};
+
+subtest 'app dispatch reports missing previous search for n' => sub {
+    my $app = new_app($root);
+
+    $app->_dispatch('n');
+    like( $app->{model}->message, qr/\ANo previous search\z/, 'n reports when there is no previous search' );
 };
 
 subtest 'app dispatch uses uppercase C for copy' => sub {

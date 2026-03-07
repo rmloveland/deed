@@ -573,7 +573,8 @@ package Deed::Input {
         my $k = ReadKey(0);
         return undef unless defined $k;
 
-        return 'ctrl-s'    if $k eq "\x13";
+        return 'ctrl-b'    if $k eq "\x02";
+        return 'ctrl-f'    if $k eq "\x06";
         return 'enter'     if $k eq "\r" || $k eq "\n";
         return 'backspace' if $k eq "\x7f" || $k eq "\x08";
         return 'pageup'    if $k eq "\e[5~";
@@ -640,7 +641,6 @@ package Deed::App {
             view   => Deed::View->new,
             editor => $ENV{VISUAL} || $ENV{EDITOR} || 'vi',
             quit   => 0,
-            repeat_search => 0,
         }, $class;
         return $self;
     }
@@ -654,7 +654,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, Ctrl-S search/repeat, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
+            "j/k move, arrows alias movement, RET open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
         );
         $self->_draw;
 
@@ -675,49 +675,51 @@ package Deed::App {
     sub _dispatch {
         my ( $self, $k ) = @_;
         my $m = $self->{model};
-        $self->{repeat_search} = 0 if $k ne 'ctrl-s';
 
-        if ( $k eq 'n' || $k eq 'down' ) {
+        if ( $k eq 'j' || $k eq 'down' ) {
             $m->move_down;
         }
-        elsif ( $k eq 'p' || $k eq 'up' ) {
+        elsif ( $k eq 'k' || $k eq 'up' ) {
             $m->move_up;
         }
-        elsif ( $k eq ' ' || $k eq 'pagedown' ) {
+        elsif ( $k eq 'ctrl-f' || $k eq 'pagedown' ) {
             $m->page_down;
         }
-        elsif ( $k eq 'backspace' || $k eq 'delete' ) {
+        elsif ( $k eq 'ctrl-b' || $k eq 'pageup' ) {
             $m->page_up;
         }
         elsif ( $k eq '^' ) {
             $m->goto_parent;
         }
-        elsif ( $k eq 'ctrl-s' ) {
-            my $query;
-            my $start = 0;
-
-            if ( $self->{repeat_search} && length $m->last_search ) {
-                $query = $m->last_search;
-                $start = $m->cursor + 1;
-            }
-            else {
-                $query = Deed::Input::prompt_line('Search');
-                if ( !defined $query || $query eq '' ) {
-                    $m->set_message('Search canceled');
-                    $self->{repeat_search} = 0;
-                    return;
-                }
+        elsif ( $k eq '/' ) {
+            my $query = Deed::Input::prompt_line('Search');
+            if ( !defined $query || $query eq '' ) {
+                $m->set_message('Search canceled');
+                return;
             }
 
-            my $entry = $m->select_search_match( $query, start => $start );
+            my $entry = $m->select_search_match($query);
             if ($entry) {
                 my $kind = $entry->is_dir ? 'directory' : 'file';
                 $m->set_message( "Found $kind: " . $entry->name );
-                $self->{repeat_search} = 1;
             }
             else {
                 $m->set_message("No match: $query");
-                $self->{repeat_search} = 0;
+            }
+        }
+        elsif ( $k eq 'n' ) {
+            if ( !length $m->last_search ) {
+                $m->set_message('No previous search');
+            }
+            else {
+                my $entry = $m->select_search_match( $m->last_search, start => $m->cursor + 1 );
+                if ($entry) {
+                    my $kind = $entry->is_dir ? 'directory' : 'file';
+                    $m->set_message( "Found $kind: " . $entry->name );
+                }
+                else {
+                    $m->set_message( 'No match: ' . $m->last_search );
+                }
             }
         }
         elsif ( $k eq 'enter' ) {
@@ -966,11 +968,11 @@ directory currently shown on screen.
 
 =over 4
 
-=item * C<n> / down arrow
+=item * C<j> / down arrow
 
 Move to the next entry.
 
-=item * C<p> / up arrow
+=item * C<k> / up arrow
 
 Move to the previous entry.
 
@@ -979,7 +981,7 @@ Move to the previous entry.
 Enter a directory or open the current file in C<$VISUAL>, C<$EDITOR>, or
 C<vi>.
 
-=item * C<SPC> / C<DEL>
+=item * C<Ctrl-F> / C<Ctrl-B>
 
 Page down or page up.
 
@@ -987,10 +989,14 @@ Page down or page up.
 
 Go to the parent directory.
 
-=item * C<Ctrl-S>
+=item * C</>
 
 Search case-insensitively for a file or directory name substring in the
-current listing. Press it again immediately to jump to the next match.
+current listing.
+
+=item * C<n>
+
+Jump to the next match for the previous search.
 
 =item * C<m>, C<u>, C<U>, C<t>
 

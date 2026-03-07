@@ -17,11 +17,11 @@ directory currently shown on screen.
 
 =over 4
 
-=item * C<n> / down arrow
+=item * C<j> / down arrow
 
 Move to the next entry.
 
-=item * C<p> / up arrow
+=item * C<k> / up arrow
 
 Move to the previous entry.
 
@@ -30,7 +30,7 @@ Move to the previous entry.
 Enter a directory or open the current file in C<$VISUAL>, C<$EDITOR>, or
 C<vi>.
 
-=item * C<SPC> / C<DEL>
+=item * C<Ctrl-F> / C<Ctrl-B>
 
 Page down or page up.
 
@@ -38,10 +38,14 @@ Page down or page up.
 
 Go to the parent directory.
 
-=item * C<Ctrl-S>
+=item * C</>
 
 Search case-insensitively for a file or directory name substring in the
-current listing. Press it again immediately to jump to the next match.
+current listing.
+
+=item * C<n>
+
+Jump to the next match for the previous search.
 
 =item * C<m>, C<u>, C<U>, C<t>
 

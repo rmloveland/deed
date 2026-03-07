@@ -2,6 +2,9 @@ EXE := deed
 
 all: install
 
+hooks:
+	git config core.hooksPath .githooks
+
 tidy:
 	perltidy -b $(EXE).pl deed.t
 

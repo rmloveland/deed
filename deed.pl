@@ -367,6 +367,13 @@ package Deed::Model {
         $e->set_del_flag(0);
     }
 
+    sub unmark_all {
+        my ($self) = @_;
+        for my $e ( @{ $self->{entries} } ) {
+            $e->set_marked(0);
+        }
+    }
+
     sub flag_delete_current {
         my ($self) = @_;
         my $e = $self->current_entry or return;
@@ -631,7 +638,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, Ctrl-S search/repeat, m/u/t marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
+            "n/p move, arrows alias movement, RET open, SPC/DEL page, ^ parent, Ctrl-S search/repeat, m/u/U/t marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
         );
         $self->_draw;
 
@@ -713,6 +720,9 @@ package Deed::App {
         }
         elsif ( $k eq 'u' ) {
             $m->unmark_current;
+        }
+        elsif ( $k eq 'U' ) {
+            $m->unmark_all;
         }
         elsif ( $k eq 't' ) {
             $m->toggle_marks;
@@ -866,9 +876,10 @@ Go to the parent directory.
 Search case-insensitively for a file or directory name substring in the
 current listing. Press it again immediately to jump to the next match.
 
-=item * C<m>, C<u>, C<t>
+=item * C<m>, C<u>, C<U>, C<t>
 
-Mark, unmark, or toggle marked entries.
+Mark the current entry, unmark the current entry, unmark all marked
+entries, or toggle marked entries.
 
 =item * C<d>, C<x>
 

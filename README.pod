@@ -41,9 +41,10 @@ Go to the parent directory.
 Search case-insensitively for a file or directory name substring in the
 current listing. Press it again immediately to jump to the next match.
 
-=item * C<m>, C<u>, C<t>
+=item * C<m>, C<u>, C<U>, C<t>
 
-Mark, unmark, or toggle marked entries.
+Mark the current entry, unmark the current entry, unmark all marked
+entries, or toggle marked entries.
 
 =item * C<d>, C<x>
 

@@ -218,6 +218,22 @@ subtest 'marked_entries returns all marked rows' => sub {
     );
 };
 
+subtest 'unmark_all clears marks across the whole listing' => sub {
+    my $m = Deed::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'bfile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'adir' );
+    $m->flag_delete_current;
+
+    $m->unmark_all;
+
+    ok( !grep( $_->marked, @{ $m->entries } ), 'all marks are cleared' );
+    set_cursor_to_name( $m, 'adir' );
+    ok( $m->current_entry->del_flag, 'delete flags are left unchanged' );
+};
+
 subtest 'toggle_marks flips marks across the whole listing' => sub {
     my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
@@ -529,6 +545,23 @@ subtest 'app dispatch uses t to toggle marks' => sub {
     ok( !$m->current_entry->marked, 't unmarks a marked file' );
     set_cursor_to_name( $m, 'bfile.txt' );
     ok( $m->current_entry->marked, 't marks an unmarked file' );
+};
+
+subtest 'app dispatch uses uppercase U to unmark all files' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'bfile.txt' );
+    $m->mark_current;
+    set_cursor_to_name( $m, 'adir' );
+    $m->flag_delete_current;
+
+    $app->_dispatch('U');
+
+    ok( !grep( $_->marked, @{ $m->entries } ), 'U clears every mark' );
+    set_cursor_to_name( $m, 'adir' );
+    ok( $m->current_entry->del_flag, 'U leaves delete flags alone' );
 };
 
 subtest 'app dispatch uses R for rename' => sub {

@@ -605,16 +605,44 @@ package Deed::Input {
     sub prompt_line {
         my ( $prompt, %args ) = @_;
         my $default = $args{default} // '';
-        ReadMode('restore');
         print "\e[?25h";
-        print "\n$prompt";
-        print " [$default]" if length $default;
-        print ": ";
-        my $line = <STDIN>;
-        chomp $line if defined $line;
-        $line = $default if defined($line) && $line eq '' && length($default);
-        ReadMode('raw');
-        return $line;
+        print "\n";
+
+        my $line = '';
+        my $render = sub {
+            print "\r\e[K$prompt";
+            print " [$default]" if length $default;
+            print ": $line";
+        };
+
+        $render->();
+
+        while (1) {
+            my $k = read_key();
+            next unless defined $k;
+
+            if ( $k eq 'enter' ) {
+                print "\n";
+                return length($line) ? $line : $default;
+            }
+
+            if ( $k eq 'esc' ) {
+                print "\n";
+                return undef;
+            }
+
+            if ( $k eq 'backspace' ) {
+                chop $line if length $line;
+                $render->();
+                next;
+            }
+
+            next unless length($k) == 1;
+            next if ord($k) < 32 || ord($k) == 127;
+
+            $line .= $k;
+            $render->();
+        }
     }
 
     sub prompt_yes_no {

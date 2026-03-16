@@ -202,6 +202,33 @@ subtest 'select_search_match uses case-insensitive substring matching' => sub {
     is( $m->current_entry->name, 'afile.txt', 'cursor moves to the matched entry' );
 };
 
+subtest 'prompt_line cancels immediately on esc' => sub {
+    my @keys = ( 'a', 'b', 'esc' );
+
+    no warnings 'redefine';
+    local *Deed::Input::read_key = sub { return shift @keys };
+
+    my $output = '';
+    open my $stdout, '>', \$output or die "open scalar stdout: $!";
+    local *STDOUT = $stdout;
+
+    my $line = Deed::Input::prompt_line('Search');
+    ok( !defined $line, 'esc cancels prompt input' );
+};
+
+subtest 'prompt_line still returns the default on empty enter' => sub {
+    my @keys = ('enter');
+
+    no warnings 'redefine';
+    local *Deed::Input::read_key = sub { return shift @keys };
+
+    my $output = '';
+    open my $stdout, '>', \$output or die "open scalar stdout: $!";
+    local *STDOUT = $stdout;
+
+    is( Deed::Input::prompt_line( 'Rename to', default => $root ), $root, 'empty enter keeps default value' );
+};
+
 subtest 'mark, unmark, and delete flag update entry state' => sub {
     my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
@@ -456,6 +483,19 @@ subtest 'app dispatch uses slash for substring search' => sub {
     $app->_dispatch('/');
     is( $app->{model}->current_entry->name, 'bfile.txt', 'slash jumps to substring match' );
     like( $app->{model}->message, qr/\AFound file: bfile\.txt\z/, 'slash sets found status message' );
+};
+
+subtest 'app dispatch cancels slash search on esc' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return undef };
+
+    $app->_dispatch('/');
+    is( $m->current_entry->name, 'afile.txt', 'cancel leaves cursor in place' );
+    like( $m->message, qr/\ASearch canceled\z/, 'cancel sets search canceled message' );
 };
 
 subtest 'app dispatch uses n to repeat the previous search' => sub {

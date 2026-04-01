@@ -38,9 +38,10 @@ package Deed::Util {
     sub shorten {
         my ( $s, $max ) = @_;
         $s = '' unless defined $s;
-        return $s if length($s) <= $max;
-        return substr( $s, 0, $max - 1 ) . '…' if $max >= 1;
-        return '';
+        return ''         if !defined($max) || $max <= 0;
+        return $s         if length($s) <= $max;
+        return '.' x $max if $max <= 3;
+        return substr( $s, 0, $max - 3 ) . '...';
     }
 
     sub join_path {
@@ -48,7 +49,7 @@ package Deed::Util {
     }
 
     sub parent_dir {
-        my ($dir) = @_;
+        my ($dir)  = @_;
         my $parent = File::Spec->catdir( $dir, File::Spec->updir );
         my $abs    = abs_path($parent);
         return defined($abs) ? $abs : $dir;
@@ -82,14 +83,14 @@ package Deed::Entry {
     sub new {
         my ( $class, %args ) = @_;
         return bless {
-            name      => $args{name},
-            path      => $args{path},
-            is_dir    => $args{is_dir} ? 1 : 0,
-            is_link   => $args{is_link} ? 1 : 0,
-            size      => $args{size},
-            mode      => $args{mode},
-            marked    => $args{marked} ? 1 : 0,
-            del_flag  => $args{del_flag} ? 1 : 0,
+            name     => $args{name},
+            path     => $args{path},
+            is_dir   => $args{is_dir}  ? 1 : 0,
+            is_link  => $args{is_link} ? 1 : 0,
+            size     => $args{size},
+            mode     => $args{mode},
+            marked   => $args{marked}   ? 1 : 0,
+            del_flag => $args{del_flag} ? 1 : 0,
         }, $class;
     }
 
@@ -136,10 +137,10 @@ package Deed::FS {
         }
 
         @entries = sort {
-               ( $b->name eq '..' ) <=> ( $a->name eq '..' )
-            || $b->is_dir <=> $a->is_dir
-            || lc( $a->name ) cmp lc( $b->name )
-            || $a->name cmp $b->name
+                 ( $b->name eq '..' ) <=> ( $a->name eq '..' )
+              || $b->is_dir <=> $a->is_dir
+              || lc( $a->name ) cmp lc( $b->name )
+              || $a->name cmp $b->name
         } @entries;
 
         return \@entries;
@@ -186,21 +187,21 @@ package Deed::FS {
 package Deed::Model {
     use strict;
     use warnings;
-    use Cwd qw(abs_path getcwd);
+    use Cwd          qw(abs_path getcwd);
     use Scalar::Util qw(looks_like_number);
 
     sub new {
         my ( $class, %args ) = @_;
-        my $cwd = $args{cwd} // getcwd();
+        my $cwd  = $args{cwd} // getcwd();
         my $self = bless {
-            cwd          => '',
-            entries      => [],
-            cursor       => 0,
-            top          => 0,
-            screen_rows  => 24,
-            message      => '',
-            last_error   => '',
-            last_search  => '',
+            cwd         => '',
+            entries     => [],
+            cursor      => 0,
+            top         => 0,
+            screen_rows => 24,
+            message     => '',
+            last_error  => '',
+            last_search => '',
         }, $class;
         $self->_set_cwd($cwd);
         $self->reload;
@@ -239,7 +240,8 @@ package Deed::Model {
 
     sub reload {
         my ($self) = @_;
-        my $old_name = eval { $self->current_entry ? $self->current_entry->name : undef };
+        my $old_name =
+          eval { $self->current_entry ? $self->current_entry->name : undef };
         my %old_state = map {
             $_->name => {
                 marked   => $_->marked,
@@ -267,7 +269,8 @@ package Deed::Model {
             }
         }
 
-        $self->{cursor} = Deed::Util::clamp( $self->{cursor}, 0, @$entries ? $#$entries : 0 );
+        $self->{cursor} =
+          Deed::Util::clamp( $self->{cursor}, 0, @$entries ? $#$entries : 0 );
         $self->_fix_scroll;
         return 1;
     }
@@ -304,8 +307,8 @@ package Deed::Model {
 
     sub page_down {
         my ($self) = @_;
-        my $step = $self->_body_rows;
-        my $max  = $#{ $self->{entries} };
+        my $step   = $self->_body_rows;
+        my $max    = $#{ $self->{entries} };
         $self->{cursor} += $step;
         $self->{cursor} = $max if $self->{cursor} > $max;
         $self->_fix_scroll;
@@ -313,8 +316,8 @@ package Deed::Model {
 
     sub goto_parent {
         my ($self) = @_;
-        my $child = Deed::Util::basename( $self->{cwd} );
-        my $par   = Deed::Util::parent_dir( $self->{cwd} );
+        my $child  = Deed::Util::basename( $self->{cwd} );
+        my $par    = Deed::Util::parent_dir( $self->{cwd} );
         return if $par eq $self->{cwd};
         $self->_set_cwd($par);
         $self->reload;
@@ -338,8 +341,8 @@ package Deed::Model {
 
         my @indices = 0 .. $#{ $self->{entries} };
         if (@indices) {
-            $start = 0 if $start < 0;
-            $start = @indices if $start > @indices;
+            $start   = 0        if $start < 0;
+            $start   = @indices if $start > @indices;
             @indices = ( $start .. $#indices, 0 .. $start - 1 );
         }
 
@@ -486,7 +489,8 @@ package Deed::Model {
     sub _fix_scroll {
         my ($self) = @_;
         my $body = $self->_body_rows;
-        my $max_top = @{ $self->{entries} } > $body ? @{ $self->{entries} } - $body : 0;
+        my $max_top =
+          @{ $self->{entries} } > $body ? @{ $self->{entries} } - $body : 0;
 
         if ( $self->{cursor} < $self->{top} ) {
             $self->{top} = $self->{cursor};
@@ -510,14 +514,14 @@ package Deed::View {
 
     sub render {
         my ( $self, $model, %args ) = @_;
-        my $cols = $args{cols} // 80;
-        my $rows = $args{rows} // 24;
+        my $cols      = $args{cols} // 80;
+        my $rows      = $args{rows} // 24;
         my $body_rows = $rows - 2;
         $body_rows = 1 if $body_rows < 1;
 
         my $out = '';
-        $out .= "\e[?25l";     # hide cursor
-        $out .= "\e[H\e[2J";   # home + clear
+        $out .= "\e[?25l";      # hide cursor
+        $out .= "\e[H\e[2J";    # home + clear
 
         my $title = 'deed  ' . $model->cwd;
         $out .= _line( $title, $cols ) . "\n";
@@ -529,7 +533,7 @@ package Deed::View {
         for my $row ( 0 .. $body_rows - 1 ) {
             my $idx = $top + $row;
             if ( $idx <= $#$entries ) {
-                my $e = $entries->[$idx];
+                my $e    = $entries->[$idx];
                 my $mark = $e->del_flag ? 'D' : $e->marked ? '*' : ' ';
                 my $type = $e->is_dir   ? '/' : ' ';
                 my $name = $e->name . $type;
@@ -575,7 +579,7 @@ package Deed::Input {
 
         return 'ctrl-b'    if $k eq "\x02";
         return 'ctrl-f'    if $k eq "\x06";
-        return 'enter'     if $k eq "\r" || $k eq "\n";
+        return 'enter'     if $k eq "\r"   || $k eq "\n";
         return 'backspace' if $k eq "\x7f" || $k eq "\x08";
         return 'pageup'    if $k eq "\e[5~";
         return 'pagedown'  if $k eq "\e[6~";
@@ -605,12 +609,20 @@ package Deed::Input {
     sub prompt_line {
         my ( $prompt, %args ) = @_;
         my $default = $args{default} // '';
-        print "\e[?25h";
-        print "\n";
+        my $rows    = $args{rows};
 
-        my $line = '';
+        print "\e[?25h";
+
+        if ( defined $rows && $rows > 0 ) {
+            print "\e[${rows};1H\e[2K";    # move to bottom row, clear it
+        }
+        else {
+            print "\n";
+        }
+
+        my $line   = '';
         my $render = sub {
-            print "\r\e[K$prompt";
+            print "\r\e[2K$prompt";
             print " [$default]" if length $default;
             print ": $line";
         };
@@ -675,14 +687,14 @@ package Deed::App {
 
     sub run {
         my ($self) = @_;
-        local $SIG{INT}  = sub { $self->_cleanup; exit 130 };
-        local $SIG{TERM} = sub { $self->_cleanup; exit 143 };
+        local $SIG{INT}   = sub { $self->_cleanup; exit 130 };
+        local $SIG{TERM}  = sub { $self->_cleanup; exit 143 };
         local $SIG{WINCH} = sub { $self->_resize };
 
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-            "j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
+"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
         );
         $self->_draw;
 
@@ -691,7 +703,8 @@ package Deed::App {
             next unless defined $k;
             eval { $self->_dispatch($k) };
             if ($@) {
-                $self->{model}->set_message( 'Error: ' . Deed::Util::fmt_error($@) );
+                $self->{model}
+                  ->set_message( 'Error: ' . Deed::Util::fmt_error($@) );
             }
             $self->_draw unless $self->{quit};
         }
@@ -720,7 +733,8 @@ package Deed::App {
             $m->goto_parent;
         }
         elsif ( $k eq '/' ) {
-            my $query = Deed::Input::prompt_line('Search');
+            my $query =
+              Deed::Input::prompt_line( 'Search', rows => $self->{rows} );
             if ( !defined $query || $query eq '' ) {
                 $m->set_message('Search canceled');
                 return;
@@ -740,7 +754,8 @@ package Deed::App {
                 $m->set_message('No previous search');
             }
             else {
-                my $entry = $m->select_search_match( $m->last_search, start => $m->cursor + 1 );
+                my $entry = $m->select_search_match( $m->last_search,
+                    start => $m->cursor + 1 );
                 if ($entry) {
                     my $kind = $entry->is_dir ? 'directory' : 'file';
                     $m->set_message( "Found $kind: " . $entry->name );
@@ -774,7 +789,8 @@ package Deed::App {
             $m->toggle_marks;
         }
         elsif ( $k eq '!' ) {
-            my $cmd = Deed::Input::prompt_line('Shell command');
+            my $cmd = Deed::Input::prompt_line( 'Shell command',
+                rows => $self->{rows} );
             if ( !defined $cmd || $cmd eq '' ) {
                 $m->set_message('Shell command canceled');
             }
@@ -786,7 +802,8 @@ package Deed::App {
                 else {
                     $self->_run_shell_command( $cmd, \@paths );
                     $m->reload;
-                    $m->set_message( 'Ran shell command on ' . scalar(@paths) . ' item(s)' );
+                    $m->set_message(
+                        'Ran shell command on ' . scalar(@paths) . ' item(s)' );
                 }
             }
         }
@@ -812,7 +829,8 @@ package Deed::App {
                 my $ok = Deed::Input::prompt_yes_no("Delete $count item(s)?");
                 if ($ok) {
                     my $deleted = $m->delete_flagged_entries;
-                    $m->set_message( 'Deleted ' . scalar(@$deleted) . ' item(s)' );
+                    $m->set_message(
+                        'Deleted ' . scalar(@$deleted) . ' item(s)' );
                 }
                 else {
                     $m->set_message('Delete canceled');
@@ -820,7 +838,11 @@ package Deed::App {
             }
         }
         elsif ( $k eq 'C' ) {
-            my $dest = Deed::Input::prompt_line( 'Copy to directory', default => $m->cwd );
+            my $dest = Deed::Input::prompt_line(
+                'Copy to directory',
+                default => $m->cwd,
+                rows    => $self->{rows}
+            );
             if ( !defined $dest || $dest eq '' ) {
                 $m->set_message('Copy canceled');
             }
@@ -830,7 +852,11 @@ package Deed::App {
             }
         }
         elsif ( $k eq 'R' ) {
-            my $dest = Deed::Input::prompt_line( 'Rename to', default => $m->cwd );
+            my $dest = Deed::Input::prompt_line(
+                'Rename to',
+                default => $m->cwd,
+                rows    => $self->{rows}
+            );
             if ( !defined $dest || $dest eq '' ) {
                 $m->set_message('Rename canceled');
             }
@@ -840,7 +866,8 @@ package Deed::App {
             }
         }
         elsif ( $k eq '+' ) {
-            my $name = Deed::Input::prompt_line('Create directory');
+            my $name = Deed::Input::prompt_line( 'Create directory',
+                rows => $self->{rows} );
             if ( !defined $name || $name eq '' ) {
                 $m->set_message('Create directory canceled');
             }
@@ -870,8 +897,8 @@ package Deed::App {
     }
 
     sub _selected_paths {
-        my ($self) = @_;
-        my $m = $self->{model};
+        my ($self)  = @_;
+        my $m       = $self->{model};
         my @entries = @{ $m->marked_entries };
         @entries = ( $m->current_entry ) unless @entries;
         my @paths = map { $_->path } grep { defined } @entries;
@@ -880,8 +907,9 @@ package Deed::App {
 
     sub _run_shell_command {
         my ( $self, $cmd, $paths ) = @_;
-        my $shell = $ENV{SHELL} || '/bin/sh';
-        my $full_cmd = join ' ', $cmd, map { Deed::Util::shell_quote($_) } @$paths;
+        my $shell    = $ENV{SHELL} || '/bin/sh';
+        my $full_cmd = join ' ', $cmd,
+          map { Deed::Util::shell_quote($_) } @$paths;
 
         $self->_cleanup;
         my $rc = system( $shell, '-lc', $full_cmd );
@@ -889,7 +917,8 @@ package Deed::App {
         $self->_resize;
 
         die "system($shell): $!" if $rc == -1;
-        die "shell command exited with status " . ( $rc >> 8 ) if $rc & 127 == 0 && ( $rc >> 8 ) != 0;
+        die "shell command exited with status " . ( $rc >> 8 )
+          if $rc & 127 == 0 && ( $rc >> 8 ) != 0;
         die "shell command died from signal " . ( $rc & 127 ) if $rc & 127;
     }
 
@@ -899,10 +928,11 @@ package Deed::App {
 
         my $run = sub {
             my (@cmd) = @_;
-            my $rc = system(@cmd);
-            my $prog = $cmd[0];
+            my $rc    = system(@cmd);
+            my $prog  = $cmd[0];
             die "system($prog): $!" if $rc == -1;
-            die "$prog exited with status " . ( $rc >> 8 ) if $rc & 127 == 0 && ( $rc >> 8 ) != 0;
+            die "$prog exited with status " . ( $rc >> 8 )
+              if $rc & 127 == 0 && ( $rc >> 8 ) != 0;
             die "$prog died from signal " . ( $rc & 127 ) if $rc & 127;
         };
 
@@ -945,7 +975,11 @@ package Deed::App {
 
     sub _draw {
         my ($self) = @_;
-        print $self->{view}->render( $self->{model}, cols => $self->{cols}, rows => $self->{rows} );
+        print $self->{view}->render(
+            $self->{model},
+            cols => $self->{cols},
+            rows => $self->{rows}
+        );
     }
 
     sub _cleanup {
@@ -962,7 +996,7 @@ package Deed::CLI {
         my (@args) = @_;
         my %opts;
 
-        while (@args && $args[0] =~ /\A--/) {
+        while ( @args && $args[0] =~ /\A--/ ) {
             my $arg = shift @args;
             if ( $arg eq '--cwd-file' ) {
                 die "--cwd-file requires a path\n" unless @args;
@@ -976,7 +1010,7 @@ package Deed::CLI {
             }
         }
 
-        die "too many arguments\n" if @args > 1;
+        die "too many arguments\n"     if @args > 1;
         $opts{start_dir} = shift @args if @args;
         return \%opts;
     }
@@ -1017,7 +1051,9 @@ package main {
         }
 
         my $app = Deed::App->new(
-            defined( $opts->{start_dir} ) ? ( cwd => $opts->{start_dir} ) : ()
+            defined( $opts->{start_dir} )
+            ? ( cwd => $opts->{start_dir} )
+            : ()
         );
         my $status = $app->run;
 

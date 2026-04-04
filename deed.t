@@ -423,7 +423,7 @@ subtest 'unmark_all clears marks across the whole listing' => sub {
 
     ok( !grep( $_->marked, @{ $m->entries } ), 'all marks are cleared' );
     set_cursor_to_name( $m, 'adir' );
-    ok( $m->current_entry->del_flag, 'delete flags are left unchanged' );
+    ok( !$m->current_entry->del_flag, 'delete flags are also cleared' );
 };
 
 subtest 'toggle_marks flips marks across the whole listing' => sub {
@@ -690,6 +690,58 @@ subtest 'app dispatch keeps cursor in place when marking the last entry' => sub 
         'm marks the last entry' );
     is( $m->current_entry->name, 'bfile.txt',
         'm stays on the last entry when there is no next row' );
+};
+
+subtest 'app dispatch advances after unmarking with u' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+    $m->mark_current;
+
+    $app->_dispatch('u');
+    ok( !$m->entries->[ find_index( $m->entries, 'afile.txt' ) ]->marked,
+        'u unmarks the original entry' );
+    is( $m->current_entry->name, 'bfile.txt',
+        'u advances to the next entry after unmarking' );
+};
+
+subtest 'app dispatch keeps cursor in place when unmarking the last entry' =>
+  sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'bfile.txt' );
+    $m->mark_current;
+
+    $app->_dispatch('u');
+    ok( !$m->entries->[ find_index( $m->entries, 'bfile.txt' ) ]->marked,
+        'u unmarks the last entry' );
+    is( $m->current_entry->name, 'bfile.txt',
+        'u stays on the last entry when there is no next row' );
+};
+
+subtest 'app dispatch advances after delete-flagging with d' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+
+    $app->_dispatch('d');
+    ok( $m->entries->[ find_index( $m->entries, 'afile.txt' ) ]->del_flag,
+        'd flags the original entry for deletion' );
+    is( $m->current_entry->name, 'bfile.txt',
+        'd advances to the next entry after delete-flagging' );
+};
+
+subtest 'app dispatch keeps cursor in place when delete-flagging the last entry'
+  => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'bfile.txt' );
+
+    $app->_dispatch('d');
+    ok( $m->entries->[ find_index( $m->entries, 'bfile.txt' ) ]->del_flag,
+        'd flags the last entry for deletion' );
+    is( $m->current_entry->name, 'bfile.txt',
+        'd stays on the last entry when there is no next row' );
 };
 
 subtest 'app dispatch uses gp to jump to a directory path' => sub {
@@ -1076,7 +1128,7 @@ subtest 'app dispatch uses uppercase U to unmark all files' => sub {
 
     ok( !grep( $_->marked, @{ $m->entries } ), 'U clears every mark' );
     set_cursor_to_name( $m, 'adir' );
-    ok( $m->current_entry->del_flag, 'U leaves delete flags alone' );
+    ok( !$m->current_entry->del_flag, 'U also clears delete flags' );
 };
 
 subtest 'cli writes the final cwd for shell wrappers' => sub {

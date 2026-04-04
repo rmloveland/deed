@@ -504,6 +504,7 @@ package Deed::Model {
         my ($self) = @_;
         for my $e ( @{ $self->{entries} } ) {
             $e->set_marked(0);
+            $e->set_del_flag(0);
         }
     }
 
@@ -1014,6 +1015,7 @@ package Deed::App {
         }
         elsif ( $k eq 'u' ) {
             $m->unmark_current;
+            $m->move_down;
         }
         elsif ( $k eq 'U' ) {
             $m->unmark_all;
@@ -1052,6 +1054,7 @@ package Deed::App {
         }
         elsif ( $k eq 'd' ) {
             $m->flag_delete_current;
+            $m->move_down;
         }
         elsif ( $k eq 'x' ) {
             my $count = scalar grep { $_->del_flag } @{ $m->entries };

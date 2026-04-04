@@ -852,10 +852,17 @@ package Deed::Input {
     }
 
     sub prompt_yes_no {
-        my ($prompt) = @_;
+        my ( $prompt, %args ) = @_;
+        my $rows = $args{rows};
         ReadMode('restore');
         print "\e[?25h";
-        print "\n$prompt [y/N]: ";
+        if ( defined $rows && $rows > 0 ) {
+            print "\e[${rows};1H\e[2K";
+        }
+        else {
+            print "\n";
+        }
+        print "$prompt [y/N]: ";
         my $line = <STDIN>;
         chomp $line if defined $line;
         ReadMode('raw');
@@ -1062,7 +1069,10 @@ package Deed::App {
                 $m->set_message('No deletions flagged');
             }
             else {
-                my $ok = Deed::Input::prompt_yes_no("Delete $count item(s)?");
+                my $ok = Deed::Input::prompt_yes_no(
+                    "Delete $count item(s)?",
+                    rows => $self->{rows}
+                );
                 if ($ok) {
                     my $deleted = $m->delete_flagged_entries;
                     $m->set_message(

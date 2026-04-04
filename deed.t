@@ -1214,12 +1214,37 @@ subtest 'prompt_line bottom positioning is preserved on esc cancellation' =>
         'prompt was positioned at bottom row before esc' );
   };
 
+subtest 'prompt_yes_no positions at bottom row when rows arg is given' => sub {
+    no warnings qw(redefine once);
+    local *Deed::Input::ReadMode = sub { return };
+
+    local *STDIN;
+    open STDIN, '<', \ "y\n" or die "open scalar stdin: $!";
+
+    my $output = '';
+    open my $stdout, '>', \$output or die "open scalar stdout: $!";
+    local *STDOUT = $stdout;
+
+    ok( Deed::Input::prompt_yes_no( 'Delete 1 item(s)?', rows => 18 ),
+        'prompt_yes_no still reads the yes response' );
+    like( $output, qr/\e\[18;1H/,
+        'prompt_yes_no moves cursor to specified row' );
+};
+
 subtest 'app dispatch passes rows to prompt_line for all prompts' => sub {
     my $app = new_app($root);
     $app->{rows} = 25;
 
     my %received;
     no warnings 'redefine';
+    local *Deed::Input::prompt_yes_no = sub {
+        my ( $prompt, %args ) = @_;
+        $received{$prompt} = {
+            rows          => $args{rows},
+            path_complete => 0,
+        };
+        return 0;
+    };
     local *Deed::Input::prompt_line = sub {
         my ( $prompt, %args ) = @_;
         $received{$prompt} = {
@@ -1239,6 +1264,12 @@ subtest 'app dispatch passes rows to prompt_line for all prompts' => sub {
         'bang passes rows to prompt_line' );
     ok( !$received{'Shell command'}{path_complete},
         'bang prompt does not enable path completion' );
+
+    set_cursor_to_name( $app->{model}, 'afile.txt' );
+    $app->{model}->flag_delete_current;
+    $app->_dispatch('x');
+    is( $received{'Delete 1 item(s)?'}{rows}, 25,
+        'x passes rows to prompt_yes_no' );
 
     $app->_dispatch('C');
     is( $received{'Copy to directory'}{rows}, 25,

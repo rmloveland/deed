@@ -314,6 +314,19 @@ package Deed::Model {
         $self->_fix_scroll;
     }
 
+    sub move_top {
+        my ($self) = @_;
+        $self->{cursor} = 0;
+        $self->_fix_scroll;
+    }
+
+    sub move_bottom {
+        my ($self) = @_;
+        return unless @{ $self->{entries} };
+        $self->{cursor} = $#{ $self->{entries} };
+        $self->_fix_scroll;
+    }
+
     sub goto_parent {
         my ($self) = @_;
         my $child  = Deed::Util::basename( $self->{cwd} );
@@ -790,6 +803,7 @@ package Deed::App {
             model  => Deed::Model->new( cwd => $args{cwd} ),
             view   => Deed::View->new,
             editor => $ENV{VISUAL} || $ENV{EDITOR} || 'vi',
+            prefix => '',
             quit   => 0,
         }, $class;
         return $self;
@@ -804,7 +818,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, G jump, + mkdir, Tab completes paths in C/R/G, g refresh, q quit"
+"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, gg top, G bottom, gr refresh, gp goto path, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R/gp, q quit"
         );
         $self->_draw;
 
@@ -827,6 +841,13 @@ package Deed::App {
         my ( $self, $k ) = @_;
         my $m = $self->{model};
 
+        if ( length $self->{prefix} ) {
+            my $prefix = delete $self->{prefix};
+            if ( $prefix eq 'g' ) {
+                return $self->_dispatch_g_command($k);
+            }
+        }
+
         if ( $k eq 'j' || $k eq 'down' ) {
             $m->move_down;
         }
@@ -838,6 +859,12 @@ package Deed::App {
         }
         elsif ( $k eq 'ctrl-b' || $k eq 'pageup' ) {
             $m->page_up;
+        }
+        elsif ( $k eq 'g' ) {
+            $self->{prefix} = 'g';
+        }
+        elsif ( $k eq 'G' ) {
+            $m->move_bottom;
         }
         elsif ( $k eq '^' ) {
             $m->goto_parent;
@@ -977,26 +1004,6 @@ package Deed::App {
                 $m->set_message( 'Renamed ' . scalar(@$renamed) . ' item(s)' );
             }
         }
-        elsif ( $k eq 'G' ) {
-            my $dest = Deed::Input::prompt_line(
-                'Go to path',
-                default       => $m->cwd,
-                rows          => $self->{rows},
-                path_complete => 1,
-            );
-            if ( !defined $dest || $dest eq '' ) {
-                $m->set_message('Jump canceled');
-            }
-            else {
-                my ( $kind, $path ) = $m->jump_to_path($dest);
-                if ( $kind eq 'dir' ) {
-                    $m->set_message($path);
-                }
-                else {
-                    $m->set_message( 'Found file: ' . $m->current_entry->name );
-                }
-            }
-        }
         elsif ( $k eq '+' ) {
             my $name = Deed::Input::prompt_line( 'Create directory',
                 rows => $self->{rows} );
@@ -1017,6 +1024,42 @@ package Deed::App {
         }
         else {
             $m->set_message("Unimplemented key: $k");
+        }
+    }
+
+    sub _dispatch_g_command {
+        my ( $self, $k ) = @_;
+        my $m = $self->{model};
+
+        if ( $k eq 'g' ) {
+            $m->move_top;
+        }
+        elsif ( $k eq 'r' ) {
+            $m->reload;
+            $m->set_message('Refreshed');
+        }
+        elsif ( $k eq 'p' ) {
+            my $dest = Deed::Input::prompt_line(
+                'Go to path',
+                default       => $m->cwd,
+                rows          => $self->{rows},
+                path_complete => 1,
+            );
+            if ( !defined $dest || $dest eq '' ) {
+                $m->set_message('Jump canceled');
+            }
+            else {
+                my ( $kind, $path ) = $m->jump_to_path($dest);
+                if ( $kind eq 'dir' ) {
+                    $m->set_message($path);
+                }
+                else {
+                    $m->set_message( 'Found file: ' . $m->current_entry->name );
+                }
+            }
+        }
+        else {
+            $m->set_message("Unimplemented key: g$k");
         }
     }
 
@@ -1252,6 +1295,14 @@ system default application.
 
 Page down or page up.
 
+=item * C<gg> / C<G>
+
+Jump to the first or last entry in the listing.
+
+=item * C<gr> / C<gp>
+
+Refresh the listing or jump to a path.
+
 =item * C<^>
 
 Go to the parent directory.
@@ -1279,14 +1330,14 @@ nothing is marked.
 
 Flag the current entry for deletion, then execute flagged deletions.
 
-=item * C<C>, C<R>, C<G>, C<+>
+=item * C<C>, C<R>, C<+>
 
-Copy, rename, jump to a path, or create a directory. In the copy,
-rename, and jump prompts, press C<Tab> to complete pathnames.
+Copy, rename, or create a directory. In the copy and rename prompts,
+press C<Tab> to complete pathnames.
 
-=item * C<g>, C<q>
+=item * C<q>
 
-Refresh the listing or quit.
+Quit.
 
 =back
 

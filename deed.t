@@ -559,6 +559,26 @@ subtest 'app dispatch keeps arrow movement as temporary aliases' => sub {
     is( $m->cursor, 0, 'up arrow moves backward' );
 };
 
+subtest 'app dispatch uses gg for top and G for bottom of listing' => sub {
+    my $page_root = tempdir( CLEANUP => 1 );
+    for my $i ( 1 .. 30 ) {
+        write_file( p( $page_root, sprintf( 'file%02d.txt', $i ) ), "$i\n" );
+    }
+
+    my $app = new_app($page_root);
+    my $m   = $app->{model};
+    $m->set_screen_rows(10);
+
+    $app->_dispatch('G');
+    is( $m->cursor, $#{ $m->entries }, 'G moves to the last entry' );
+    ok( $m->top > 0, 'G updates scroll toward the bottom' );
+
+    $app->_dispatch('g');
+    $app->_dispatch('g');
+    is( $m->cursor, 0, 'gg moves back to the first entry' );
+    is( $m->top,    0, 'gg resets scroll to the top' );
+};
+
 subtest 'app dispatch uses caret for parent directory' => sub {
     my $app = new_app($dir_a);
     my $m   = $app->{model};
@@ -584,36 +604,56 @@ subtest 'app dispatch uses slash for substring search' => sub {
     );
 };
 
-subtest 'app dispatch uses uppercase G to jump to a directory path' => sub {
+subtest 'app dispatch uses gp to jump to a directory path' => sub {
     my $app = new_app($root);
 
     no warnings 'redefine';
     local *Deed::Input::prompt_line = sub { return $dir_b };
 
-    $app->_dispatch('G');
-    is( $app->{model}->cwd, $dir_b, 'G changes cwd to the requested path' );
+    $app->_dispatch('g');
+    $app->_dispatch('p');
+    is( $app->{model}->cwd, $dir_b, 'gp changes cwd to the requested path' );
     like(
         $app->{model}->message,
         qr/\A\Q$dir_b\E\z/,
-        'G reports the entered directory path'
+        'gp reports the entered directory path'
     );
 };
 
-subtest 'app dispatch uses uppercase G to jump to a file path' => sub {
+subtest 'app dispatch uses gp to jump to a file path' => sub {
     my $app = new_app($dir_a);
 
     no warnings 'redefine';
     local *Deed::Input::prompt_line = sub { return $file_a };
 
-    $app->_dispatch('G');
-    is( $app->{model}->cwd, $root, 'G enters the file parent directory' );
+    $app->_dispatch('g');
+    $app->_dispatch('p');
+    is( $app->{model}->cwd, $root, 'gp enters the file parent directory' );
     is( $app->{model}->current_entry->name, 'afile.txt',
-        'G selects the requested file entry' );
+        'gp selects the requested file entry' );
     like(
         $app->{model}->message,
         qr/\AFound file: afile\.txt\z/,
-        'G reports the selected file path as a file jump'
+        'gp reports the selected file path as a file jump'
     );
+};
+
+subtest 'app dispatch uses gr to refresh' => sub {
+    my $app = new_app($root);
+    my $called = 0;
+
+    no warnings qw(redefine once);
+    local *Deed::Model::reload = sub {
+        my ($self) = @_;
+        $called++;
+        return 1;
+    };
+
+    $app->_dispatch('g');
+    $app->_dispatch('r');
+    is( $called, 1, 'gr reloads the listing' );
+    like( $app->{model}->message, qr/\ARefreshed\z/,
+        'gr reports a refresh message' );
 };
 
 subtest 'app dispatch cancels slash search on esc' => sub {
@@ -1013,10 +1053,11 @@ subtest 'app dispatch passes rows to prompt_line for all prompts' => sub {
     ok( $received{'Rename to'}{path_complete},
         'R enables path completion' );
 
-    $app->_dispatch('G');
-    is( $received{'Go to path'}{rows}, 25, 'G passes rows to prompt_line' );
+    $app->_dispatch('g');
+    $app->_dispatch('p');
+    is( $received{'Go to path'}{rows}, 25, 'gp passes rows to prompt_line' );
     ok( $received{'Go to path'}{path_complete},
-        'G enables path completion' );
+        'gp enables path completion' );
 
     $app->_dispatch('+');
     is( $received{'Create directory'}{rows}, 25,

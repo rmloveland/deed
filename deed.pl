@@ -198,6 +198,7 @@ package Deed::Model {
             entries     => [],
             cursor      => 0,
             top         => 0,
+            jump_list   => [],
             screen_rows => 24,
             message     => '',
             last_error  => '',
@@ -230,6 +231,44 @@ package Deed::Model {
     sub clear_message {
         my ($self) = @_;
         $self->{message} = '';
+    }
+
+    sub location_snapshot {
+        my ($self) = @_;
+        my $entry = $self->current_entry;
+        return {
+            cwd        => $self->{cwd},
+            cursor     => $self->{cursor},
+            entry_name => $entry ? $entry->name : undef,
+        };
+    }
+
+    sub record_jump_location {
+        my ( $self, $loc ) = @_;
+        return unless $loc && defined $loc->{cwd};
+        my $top = $self->{jump_list}[-1];
+        return if locations_equal( $top, $loc );
+        push @{ $self->{jump_list} }, { %$loc };
+        return scalar @{ $self->{jump_list} };
+    }
+
+    sub jump_back {
+        my ($self) = @_;
+        my $loc = pop @{ $self->{jump_list} } or return undef;
+        $self->_restore_location($loc);
+        return $loc;
+    }
+
+    sub locations_equal {
+        my ( $a, $b ) = @_;
+        return 0 unless $a && $b;
+        return 0 unless ( $a->{cwd} // '' ) eq ( $b->{cwd} // '' );
+
+        my $a_name = defined $a->{entry_name} ? $a->{entry_name} : '';
+        my $b_name = defined $b->{entry_name} ? $b->{entry_name} : '';
+        return 0 unless $a_name eq $b_name;
+
+        return ( $a->{cursor} // 0 ) == ( $b->{cursor} // 0 );
     }
 
     sub current_entry {
@@ -281,6 +320,36 @@ package Deed::Model {
         chdir($target) or die "chdir($target): $!";
         $self->{cwd} = getcwd();
         return $self->{cwd};
+    }
+
+    sub _restore_location {
+        my ( $self, $loc ) = @_;
+        $self->_set_cwd( $loc->{cwd} );
+        $self->reload;
+
+        my $found = 0;
+        if ( defined $loc->{entry_name} ) {
+            my $i = 0;
+            for my $e ( @{ $self->{entries} } ) {
+                if ( $e->name eq $loc->{entry_name} ) {
+                    $self->{cursor} = $i;
+                    $found = 1;
+                    last;
+                }
+                $i++;
+            }
+        }
+
+        if ( !$found ) {
+            $self->{cursor} = Deed::Util::clamp(
+                $loc->{cursor} // 0,
+                0,
+                @{ $self->{entries} } ? $#{ $self->{entries} } : 0
+            );
+        }
+
+        $self->_fix_scroll;
+        return 1;
     }
 
     sub move_up {
@@ -625,6 +694,7 @@ package Deed::Input {
 
         return 'ctrl-b'    if $k eq "\x02";
         return 'ctrl-f'    if $k eq "\x06";
+        return 'ctrl-o'    if $k eq "\x0f";
         return 'enter'     if $k eq "\r"   || $k eq "\n";
         return 'tab'       if $k eq "\t";
         return 'backspace' if $k eq "\x7f" || $k eq "\x08";
@@ -818,7 +888,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, gg top, G bottom, gr refresh, gp goto path, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R/gp, q quit"
+"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, Ctrl-O jump back, gg top, G bottom, gr refresh, gp goto path, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R/gp, q quit"
         );
         $self->_draw;
 
@@ -835,6 +905,14 @@ package Deed::App {
 
         $self->_cleanup;
         return 0;
+    }
+
+    sub _maybe_record_jump {
+        my ( $self, $before ) = @_;
+        return unless $before;
+        my $after = $self->{model}->location_snapshot;
+        return if Deed::Model::locations_equal( $before, $after );
+        $self->{model}->record_jump_location($before);
     }
 
     sub _dispatch {
@@ -860,6 +938,15 @@ package Deed::App {
         elsif ( $k eq 'ctrl-b' || $k eq 'pageup' ) {
             $m->page_up;
         }
+        elsif ( $k eq 'ctrl-o' ) {
+            my $loc = $m->jump_back;
+            if ($loc) {
+                $m->set_message('Jumped back');
+            }
+            else {
+                $m->set_message('No older jump location');
+            }
+        }
         elsif ( $k eq 'g' ) {
             $self->{prefix} = 'g';
         }
@@ -867,7 +954,9 @@ package Deed::App {
             $m->move_bottom;
         }
         elsif ( $k eq '^' ) {
+            my $before = $m->location_snapshot;
             $m->goto_parent;
+            $self->_maybe_record_jump($before);
         }
         elsif ( $k eq '/' ) {
             my $query =
@@ -877,8 +966,10 @@ package Deed::App {
                 return;
             }
 
+            my $before = $m->location_snapshot;
             my $entry = $m->select_search_match($query);
             if ($entry) {
+                $self->_maybe_record_jump($before);
                 my $kind = $entry->is_dir ? 'directory' : 'file';
                 $m->set_message( "Found $kind: " . $entry->name );
             }
@@ -891,9 +982,11 @@ package Deed::App {
                 $m->set_message('No previous search');
             }
             else {
+                my $before = $m->location_snapshot;
                 my $entry = $m->select_search_match( $m->last_search,
                     start => $m->cursor + 1 );
                 if ($entry) {
+                    $self->_maybe_record_jump($before);
                     my $kind = $entry->is_dir ? 'directory' : 'file';
                     $m->set_message( "Found $kind: " . $entry->name );
                 }
@@ -903,6 +996,7 @@ package Deed::App {
             }
         }
         elsif ( $k eq 'enter' ) {
+            my $before = $m->location_snapshot;
             my ( $kind, $path ) = $m->enter_current;
             if ( $kind eq 'file' ) {
                 $self->_edit_file($path);
@@ -910,6 +1004,7 @@ package Deed::App {
                 $m->set_message("Edited $path");
             }
             elsif ( $kind eq 'dir' ) {
+                $self->_maybe_record_jump($before);
                 $m->set_message($path);
             }
         }
@@ -1039,6 +1134,7 @@ package Deed::App {
             $m->set_message('Refreshed');
         }
         elsif ( $k eq 'p' ) {
+            my $before = $m->location_snapshot;
             my $dest = Deed::Input::prompt_line(
                 'Go to path',
                 default       => $m->cwd,
@@ -1050,6 +1146,7 @@ package Deed::App {
             }
             else {
                 my ( $kind, $path ) = $m->jump_to_path($dest);
+                $self->_maybe_record_jump($before);
                 if ( $kind eq 'dir' ) {
                     $m->set_message($path);
                 }
@@ -1294,6 +1391,10 @@ system default application.
 =item * C<Ctrl-F> / C<Ctrl-B>
 
 Page down or page up.
+
+=item * C<Ctrl-O>
+
+Jump back to an older point in the jump list.
 
 =item * C<gg> / C<G>
 

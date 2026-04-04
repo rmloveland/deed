@@ -213,6 +213,61 @@ subtest 'jump_to_path lands on a file by entering its parent directory' => sub {
         'jump_to_path selects the requested file entry' );
 };
 
+subtest 'jump_back restores a prior directory location' => sub {
+    my $m = Deed::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'adir' );
+    my $from = $m->location_snapshot;
+
+    $m->enter_current;
+    $m->record_jump_location($from);
+    my $loc = $m->jump_back;
+
+    ok( defined $loc, 'jump_back returns the restored location' );
+    is( $m->cwd, $root, 'jump_back restores the prior directory' );
+    is( getcwd(), $root, 'jump_back restores the process cwd' );
+    is( $m->current_entry->name, 'adir',
+        'jump_back restores the previous selected entry' );
+};
+
+subtest 'jump_back restores a prior file selection in the same directory' =>
+  sub {
+    my $m = Deed::Model->new( cwd => $root );
+    set_cursor_to_name( $m, 'afile.txt' );
+    my $from = $m->location_snapshot;
+
+    $m->select_search_match('bfile');
+    $m->record_jump_location($from);
+    $m->jump_back;
+
+    is( $m->cwd, $root, 'jump_back stays in the same directory when needed' );
+    is( $m->current_entry->name, 'afile.txt',
+        'jump_back restores the previous file selection' );
+};
+
+subtest 'jump_back falls back when the saved entry no longer exists' => sub {
+    my $jump_root = tempdir( CLEANUP => 1 );
+    my $src_dir   = p( $jump_root, 'src' );
+    my $other_dir = p( $jump_root, 'other' );
+    mkdir $src_dir   or die "mkdir($src_dir): $!";
+    mkdir $other_dir or die "mkdir($other_dir): $!";
+    write_file( p( $src_dir, 'a.txt' ), 'A' );
+    write_file( p( $src_dir, 'b.txt' ), 'B' );
+    write_file( p( $other_dir, 'c.txt' ), 'C' );
+
+    my $m = Deed::Model->new( cwd => $src_dir );
+    set_cursor_to_name( $m, 'b.txt' );
+    my $from = $m->location_snapshot;
+
+    unlink p( $src_dir, 'b.txt' ) or die "unlink(b.txt): $!";
+    $m->jump_to_path($other_dir);
+    $m->record_jump_location($from);
+    $m->jump_back;
+
+    is( $m->cwd, abs_path($src_dir), 'jump_back restores the saved directory' );
+    is( $m->current_entry->name, 'a.txt',
+        'jump_back falls back to a valid remaining entry' );
+};
+
 subtest 'select_search_match uses case-insensitive substring matching' => sub {
     my $m = Deed::Model->new( cwd => $root );
 
@@ -220,6 +275,15 @@ subtest 'select_search_match uses case-insensitive substring matching' => sub {
     is( $entry->name, 'afile.txt', 'returns the first substring match' );
     is( $m->current_entry->name,
         'afile.txt', 'cursor moves to the matched entry' );
+};
+
+subtest 'read_key maps ctrl-o' => sub {
+    my @keys = ("\x0f");
+
+    no warnings qw(redefine once);
+    local *Deed::Input::ReadKey = sub { return shift @keys };
+
+    is( Deed::Input::read_key(), 'ctrl-o', 'read_key decodes Ctrl-O' );
 };
 
 subtest 'prompt_line cancels immediately on esc' => sub {
@@ -654,6 +718,64 @@ subtest 'app dispatch uses gr to refresh' => sub {
     is( $called, 1, 'gr reloads the listing' );
     like( $app->{model}->message, qr/\ARefreshed\z/,
         'gr reports a refresh message' );
+};
+
+subtest 'app dispatch uses ctrl-o to jump back through older points' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub {
+        my ($prompt) = @_;
+        return 'BFI'   if $prompt eq 'Search';
+        return $dir_a  if $prompt eq 'Go to path';
+        die "unexpected prompt: $prompt";
+    };
+
+    set_cursor_to_name( $m, 'afile.txt' );
+    $app->_dispatch('/');
+    is( $m->current_entry->name, 'bfile.txt',
+        'search moves to the matching file before jump-back' );
+
+    $app->_dispatch('g');
+    $app->_dispatch('p');
+    is( $m->cwd, $dir_a, 'gp moves into the requested directory' );
+
+    $app->_dispatch('ctrl-o');
+    is( $m->cwd, $root, 'first ctrl-o returns to the prior directory' );
+    is( $m->current_entry->name, 'bfile.txt',
+        'first ctrl-o restores the search result location' );
+
+    $app->_dispatch('ctrl-o');
+    is( $m->cwd, $root, 'second ctrl-o remains in the original directory' );
+    is( $m->current_entry->name, 'afile.txt',
+        'second ctrl-o restores the pre-search location' );
+};
+
+subtest 'app dispatch uses ctrl-o after parent navigation' => sub {
+    my $app = new_app($dir_a);
+    my $m   = $app->{model};
+
+    $app->_dispatch('^');
+    is( $m->cwd, $root, 'caret moves to parent before jump-back' );
+
+    $app->_dispatch('ctrl-o');
+    is( $m->cwd, $dir_a, 'ctrl-o returns to the child directory' );
+    is( $m->current_entry->name, 'nested.txt',
+        'ctrl-o restores the selected entry in the child directory' );
+};
+
+subtest 'app dispatch reports when ctrl-o has no older jump location' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+
+    $app->_dispatch('ctrl-o');
+    is( $m->cwd, $root, 'ctrl-o leaves cwd alone when jump list is empty' );
+    is( $m->current_entry->name, 'afile.txt',
+        'ctrl-o leaves point alone when jump list is empty' );
+    like( $m->message, qr/\ANo older jump location\z/,
+        'ctrl-o reports an empty jump list' );
 };
 
 subtest 'app dispatch cancels slash search on esc' => sub {

@@ -191,6 +191,28 @@ subtest 'enter_current updates the process cwd when changing directories' =>
     is( getcwd(), $dir_a, 'enter_current changes the process cwd' );
   };
 
+subtest 'jump_to_path enters a directory directly' => sub {
+    my $m = Deed::Model->new( cwd => $root );
+
+    my ( $kind, $path ) = $m->jump_to_path($dir_b);
+    is( $kind, 'dir', 'jump_to_path reports a directory target' );
+    is( $path, $dir_b, 'jump_to_path returns the entered directory path' );
+    is( $m->cwd, $dir_b, 'jump_to_path changes cwd to the target directory' );
+    is( getcwd(), $dir_b, 'process cwd follows jump_to_path for a directory' );
+};
+
+subtest 'jump_to_path lands on a file by entering its parent directory' => sub {
+    my $m = Deed::Model->new( cwd => $root );
+
+    my ( $kind, $path ) = $m->jump_to_path($file_b);
+    is( $kind, 'file', 'jump_to_path reports a file target' );
+    is( $path, $file_b, 'jump_to_path returns the requested file path' );
+    is( $m->cwd, $root, 'jump_to_path enters the file parent directory' );
+    is( getcwd(), $root, 'process cwd follows the file parent directory' );
+    is( $m->current_entry->name, 'bfile.txt',
+        'jump_to_path selects the requested file entry' );
+};
+
 subtest 'select_search_match uses case-insensitive substring matching' => sub {
     my $m = Deed::Model->new( cwd => $root );
 
@@ -559,6 +581,38 @@ subtest 'app dispatch uses slash for substring search' => sub {
         $app->{model}->message,
         qr/\AFound file: bfile\.txt\z/,
         'slash sets found status message'
+    );
+};
+
+subtest 'app dispatch uses uppercase G to jump to a directory path' => sub {
+    my $app = new_app($root);
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return $dir_b };
+
+    $app->_dispatch('G');
+    is( $app->{model}->cwd, $dir_b, 'G changes cwd to the requested path' );
+    like(
+        $app->{model}->message,
+        qr/\A\Q$dir_b\E\z/,
+        'G reports the entered directory path'
+    );
+};
+
+subtest 'app dispatch uses uppercase G to jump to a file path' => sub {
+    my $app = new_app($dir_a);
+
+    no warnings 'redefine';
+    local *Deed::Input::prompt_line = sub { return $file_a };
+
+    $app->_dispatch('G');
+    is( $app->{model}->cwd, $root, 'G enters the file parent directory' );
+    is( $app->{model}->current_entry->name, 'afile.txt',
+        'G selects the requested file entry' );
+    like(
+        $app->{model}->message,
+        qr/\AFound file: afile\.txt\z/,
+        'G reports the selected file path as a file jump'
     );
 };
 
@@ -958,6 +1012,11 @@ subtest 'app dispatch passes rows to prompt_line for all prompts' => sub {
     is( $received{'Rename to'}{rows}, 25, 'R passes rows to prompt_line' );
     ok( $received{'Rename to'}{path_complete},
         'R enables path completion' );
+
+    $app->_dispatch('G');
+    is( $received{'Go to path'}{rows}, 25, 'G passes rows to prompt_line' );
+    ok( $received{'Go to path'}{path_complete},
+        'G enables path completion' );
 
     $app->_dispatch('+');
     is( $received{'Create directory'}{rows}, 25,

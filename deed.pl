@@ -332,6 +332,38 @@ package Deed::Model {
         $self->_fix_scroll;
     }
 
+    sub jump_to_path {
+        my ( $self, $path ) = @_;
+        die "path is empty" unless defined $path && length $path;
+
+        my $target = abs_path($path);
+        die "no such path: $path" unless defined $target && -e $target;
+
+        if ( -d $target ) {
+            $self->_set_cwd($target);
+            $self->{cursor} = 0;
+            $self->{top}    = 0;
+            $self->reload;
+            return ( 'dir', $target );
+        }
+
+        my $parent = Deed::Util::parent_dir($target);
+        my $name   = Deed::Util::basename($target);
+        $self->_set_cwd($parent);
+        $self->reload;
+
+        my $i = 0;
+        for my $e ( @{ $self->{entries} } ) {
+            if ( $e->name eq $name ) {
+                $self->{cursor} = $i;
+                last;
+            }
+            $i++;
+        }
+        $self->_fix_scroll;
+        return ( 'file', $target );
+    }
+
     sub select_search_match {
         my ( $self, $query, %args ) = @_;
         return undef unless defined $query && length $query;
@@ -772,7 +804,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R, g refresh, q quit"
+"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, G jump, + mkdir, Tab completes paths in C/R/G, g refresh, q quit"
         );
         $self->_draw;
 
@@ -943,6 +975,26 @@ package Deed::App {
             else {
                 my $renamed = $m->rename_marked_or_current_to($dest);
                 $m->set_message( 'Renamed ' . scalar(@$renamed) . ' item(s)' );
+            }
+        }
+        elsif ( $k eq 'G' ) {
+            my $dest = Deed::Input::prompt_line(
+                'Go to path',
+                default       => $m->cwd,
+                rows          => $self->{rows},
+                path_complete => 1,
+            );
+            if ( !defined $dest || $dest eq '' ) {
+                $m->set_message('Jump canceled');
+            }
+            else {
+                my ( $kind, $path ) = $m->jump_to_path($dest);
+                if ( $kind eq 'dir' ) {
+                    $m->set_message($path);
+                }
+                else {
+                    $m->set_message( 'Found file: ' . $m->current_entry->name );
+                }
             }
         }
         elsif ( $k eq '+' ) {
@@ -1227,10 +1279,10 @@ nothing is marked.
 
 Flag the current entry for deletion, then execute flagged deletions.
 
-=item * C<C>, C<R>, C<+>
+=item * C<C>, C<R>, C<G>, C<+>
 
-Copy, rename, or create a directory. In the copy and rename prompts,
-press C<Tab> to complete pathnames.
+Copy, rename, jump to a path, or create a directory. In the copy,
+rename, and jump prompts, press C<Tab> to complete pathnames.
 
 =item * C<g>, C<q>
 

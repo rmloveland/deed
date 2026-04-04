@@ -1010,6 +1010,7 @@ package Deed::App {
         }
         elsif ( $k eq 'm' ) {
             $m->mark_current;
+            $m->move_down;
         }
         elsif ( $k eq 'u' ) {
             $m->unmark_current;

@@ -668,6 +668,30 @@ subtest 'app dispatch uses slash for substring search' => sub {
     );
 };
 
+subtest 'app dispatch advances after marking with m' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'afile.txt' );
+
+    $app->_dispatch('m');
+    ok( $m->entries->[ find_index( $m->entries, 'afile.txt' ) ]->marked,
+        'm marks the original entry' );
+    is( $m->current_entry->name, 'bfile.txt',
+        'm advances to the next entry after marking' );
+};
+
+subtest 'app dispatch keeps cursor in place when marking the last entry' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+    set_cursor_to_name( $m, 'bfile.txt' );
+
+    $app->_dispatch('m');
+    ok( $m->entries->[ find_index( $m->entries, 'bfile.txt' ) ]->marked,
+        'm marks the last entry' );
+    is( $m->current_entry->name, 'bfile.txt',
+        'm stays on the last entry when there is no next row' );
+};
+
 subtest 'app dispatch uses gp to jump to a directory path' => sub {
     my $app = new_app($root);
 

@@ -571,6 +571,7 @@ package Deed::View {
 package Deed::Input {
     use strict;
     use warnings;
+    use File::Spec;
     use Term::ReadKey;
 
     sub read_key {
@@ -580,6 +581,7 @@ package Deed::Input {
         return 'ctrl-b'    if $k eq "\x02";
         return 'ctrl-f'    if $k eq "\x06";
         return 'enter'     if $k eq "\r"   || $k eq "\n";
+        return 'tab'       if $k eq "\t";
         return 'backspace' if $k eq "\x7f" || $k eq "\x08";
         return 'pageup'    if $k eq "\e[5~";
         return 'pagedown'  if $k eq "\e[6~";
@@ -606,10 +608,75 @@ package Deed::Input {
         return $k;
     }
 
+    sub complete_path {
+        my ( $line, %args ) = @_;
+        my $default = $args{default} // '';
+        my $seed    = length($line) ? $line : $default;
+        return $line unless defined $seed && length $seed;
+
+        my ( $dir_text, $fragment, $scan_dir ) =
+          _split_path_for_completion($seed);
+        return $line unless defined $scan_dir && -d $scan_dir;
+
+        opendir my $dh, $scan_dir or return $line;
+        my @names = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+        closedir $dh;
+
+        my @matches = sort {
+                 lc($a) cmp lc($b)
+              || $a cmp $b
+        } map {
+            my $candidate = $dir_text . $_;
+            my $full_path = File::Spec->catfile( $scan_dir, $_ );
+            $candidate .= '/' if -d $full_path;
+            $candidate;
+          } grep {
+            index( $_, $fragment ) == 0;
+        } @names;
+
+        return $line unless @matches;
+        return $matches[0] if @matches == 1;
+
+        my $common = _longest_common_prefix(@matches);
+        return length($common) > length($seed) ? $common : $line;
+    }
+
+    sub _split_path_for_completion {
+        my ($path) = @_;
+        my $ends_with_sep = $path =~ m{[\\/]\z};
+        my ( $vol, $dirs, $file ) = File::Spec->splitpath($path);
+        $file = '' if $ends_with_sep;
+        my $dir_text = $vol . $dirs;
+        my $scan_dir =
+          length($dir_text) ? File::Spec->catpath( $vol, $dirs, '' ) : '.';
+        my $fragment = $ends_with_sep ? '' : $file;
+        return ( $dir_text, $fragment, $scan_dir );
+    }
+
+    sub _longest_common_prefix {
+        my @items = @_;
+        return '' unless @items;
+
+        my $prefix = shift @items;
+        for my $item (@items) {
+            my $max = length($prefix) < length($item)
+              ? length($prefix)
+              : length($item);
+            my $i = 0;
+            $i++ while $i < $max
+              && substr( $prefix, $i, 1 ) eq substr( $item, $i, 1 );
+            $prefix = substr( $prefix, 0, $i );
+            last unless length $prefix;
+        }
+
+        return $prefix;
+    }
+
     sub prompt_line {
         my ( $prompt, %args ) = @_;
-        my $default = $args{default} // '';
-        my $rows    = $args{rows};
+        my $default       = $args{default} // '';
+        my $rows          = $args{rows};
+        my $path_complete = $args{path_complete} ? 1 : 0;
 
         print "\e[?25h";
 
@@ -646,6 +713,17 @@ package Deed::Input {
             if ( $k eq 'backspace' ) {
                 chop $line if length $line;
                 $render->();
+                next;
+            }
+
+            if ( $k eq 'tab' ) {
+                if ($path_complete) {
+                    my $completed = complete_path( $line, default => $default );
+                    if ( $completed ne $line ) {
+                        $line = $completed;
+                        $render->();
+                    }
+                }
                 next;
             }
 
@@ -694,7 +772,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, g refresh, q quit"
+"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R, g refresh, q quit"
         );
         $self->_draw;
 
@@ -840,8 +918,9 @@ package Deed::App {
         elsif ( $k eq 'C' ) {
             my $dest = Deed::Input::prompt_line(
                 'Copy to directory',
-                default => $m->cwd,
-                rows    => $self->{rows}
+                default       => $m->cwd,
+                rows          => $self->{rows},
+                path_complete => 1,
             );
             if ( !defined $dest || $dest eq '' ) {
                 $m->set_message('Copy canceled');
@@ -854,8 +933,9 @@ package Deed::App {
         elsif ( $k eq 'R' ) {
             my $dest = Deed::Input::prompt_line(
                 'Rename to',
-                default => $m->cwd,
-                rows    => $self->{rows}
+                default       => $m->cwd,
+                rows          => $self->{rows},
+                path_complete => 1,
             );
             if ( !defined $dest || $dest eq '' ) {
                 $m->set_message('Rename canceled');
@@ -1149,7 +1229,8 @@ Flag the current entry for deletion, then execute flagged deletions.
 
 =item * C<C>, C<R>, C<+>
 
-Copy, rename, or create a directory.
+Copy, rename, or create a directory. In the copy and rename prompts,
+press C<Tab> to complete pathnames.
 
 =item * C<g>, C<q>
 

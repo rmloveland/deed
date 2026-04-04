@@ -228,6 +228,70 @@ subtest 'prompt_line still returns the default on empty enter' => sub {
         $root, 'empty enter keeps default value' );
 };
 
+subtest 'complete_path fills in a unique directory match and keeps slash' =>
+  sub {
+    my $completion_root = tempdir( CLEANUP => 1 );
+    my $target_dir      = p( $completion_root, 'beta' );
+    mkdir $target_dir or die "mkdir($target_dir): $!";
+    my $saved_cwd = getcwd();
+
+    chdir $completion_root or die "chdir($completion_root): $!";
+
+    is( Deed::Input::complete_path('be'),
+        'beta/', 'unique directory completion appends a trailing slash' );
+
+    chdir $saved_cwd or die "chdir($saved_cwd): $!";
+  };
+
+subtest 'complete_path extends to the longest shared prefix' => sub {
+    my $completion_root = tempdir( CLEANUP => 1 );
+    mkdir p( $completion_root, 'alpha' )    or die;
+    mkdir p( $completion_root, 'alphabet' ) or die;
+    my $saved_cwd = getcwd();
+
+    chdir $completion_root or die "chdir($completion_root): $!";
+
+    is( Deed::Input::complete_path('alp'),
+        'alpha', 'multiple matches extend to their shared prefix' );
+
+    chdir $saved_cwd or die "chdir($saved_cwd): $!";
+};
+
+subtest 'complete_path falls back to the default when line is empty' => sub {
+    my $completion_root = tempdir( CLEANUP => 1 );
+    my $target_dir      = p( $completion_root, 'dest' );
+    mkdir $target_dir or die "mkdir($target_dir): $!";
+
+    is(
+        Deed::Input::complete_path( '', default => p( $completion_root, 'de' ) ),
+        p( $completion_root, 'dest' ) . '/',
+        'empty line completion can expand from the default path'
+    );
+};
+
+subtest 'prompt_line uses tab for path completion when enabled' => sub {
+    my $completion_root = tempdir( CLEANUP => 1 );
+    my $target_dir      = p( $completion_root, 'dest' );
+    mkdir $target_dir or die "mkdir($target_dir): $!";
+    my $saved_cwd = getcwd();
+
+    my @keys = ( 'd', 'e', 'tab', 'enter' );
+
+    no warnings 'redefine';
+    local *Deed::Input::read_key = sub { return shift @keys };
+
+    chdir $completion_root or die "chdir($completion_root): $!";
+
+    my $output = '';
+    open my $stdout, '>', \$output or die "open scalar stdout: $!";
+    local *STDOUT = $stdout;
+
+    is( Deed::Input::prompt_line( 'Copy to directory', path_complete => 1 ),
+        'dest/', 'tab expands path text inside prompt_line' );
+
+    chdir $saved_cwd or die "chdir($saved_cwd): $!";
+};
+
 subtest 'mark, unmark, and delete flag update entry state' => sub {
     my $m = Deed::Model->new( cwd => $root );
     set_cursor_to_name( $m, 'afile.txt' );
@@ -866,24 +930,40 @@ subtest 'app dispatch passes rows to prompt_line for all prompts' => sub {
     no warnings 'redefine';
     local *Deed::Input::prompt_line = sub {
         my ( $prompt, %args ) = @_;
-        $received{$prompt} = $args{rows};
+        $received{$prompt} = {
+            rows          => $args{rows},
+            path_complete => $args{path_complete} ? 1 : 0,
+        };
         return undef;
     };
 
     $app->_dispatch('/');
-    is( $received{'Search'}, 25, 'slash passes rows to prompt_line' );
+    is( $received{'Search'}{rows}, 25, 'slash passes rows to prompt_line' );
+    ok( !$received{'Search'}{path_complete},
+        'slash prompt does not enable path completion' );
 
     $app->_dispatch('!');
-    is( $received{'Shell command'}, 25, 'bang passes rows to prompt_line' );
+    is( $received{'Shell command'}{rows}, 25,
+        'bang passes rows to prompt_line' );
+    ok( !$received{'Shell command'}{path_complete},
+        'bang prompt does not enable path completion' );
 
     $app->_dispatch('C');
-    is( $received{'Copy to directory'}, 25, 'C passes rows to prompt_line' );
+    is( $received{'Copy to directory'}{rows}, 25,
+        'C passes rows to prompt_line' );
+    ok( $received{'Copy to directory'}{path_complete},
+        'C enables path completion' );
 
     $app->_dispatch('R');
-    is( $received{'Rename to'}, 25, 'R passes rows to prompt_line' );
+    is( $received{'Rename to'}{rows}, 25, 'R passes rows to prompt_line' );
+    ok( $received{'Rename to'}{path_complete},
+        'R enables path completion' );
 
     $app->_dispatch('+');
-    is( $received{'Create directory'}, 25, 'plus passes rows to prompt_line' );
+    is( $received{'Create directory'}{rows}, 25,
+        'plus passes rows to prompt_line' );
+    ok( !$received{'Create directory'}{path_complete},
+        'plus prompt does not enable path completion' );
 };
 
 done_testing;

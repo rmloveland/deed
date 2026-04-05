@@ -101,7 +101,7 @@ subtest 'filesystem listing sorts dirs first then names' => sub {
     my $got     = names($entries);
     is_deeply(
         $got,
-        [ 'adir', 'bdir', 'dest', 'afile.txt', 'bfile.txt' ],
+        [ '.', '..', 'adir', 'bdir', 'dest', 'afile.txt', 'bfile.txt' ],
         'entries sorted as expected'
     );
 
@@ -115,7 +115,7 @@ subtest 'model loads cwd and current entry' => sub {
     is( getcwd(),                $root,  'process cwd follows model cwd' );
     is( $m->cursor,              0,      'cursor starts at 0' );
     is( $m->top,                 0,      'top starts at 0' );
-    is( $m->current_entry->name, 'adir', 'current entry starts at first row' );
+    is( $m->current_entry->name, '.', 'current entry starts at dot entry' );
 };
 
 subtest 'up/down movement clamps at edges' => sub {
@@ -158,7 +158,9 @@ subtest 'enter_current descends into directory' => sub {
     is( $kind,   'dir',  'enter_current reports dir' );
     is( $path,   $dir_a, 'enter_current returns entered dir path' );
     is( $m->cwd, $dir_a, 'cwd changed to child directory' );
-    is( $m->current_entry->name, 'nested.txt', 'child directory loaded' );
+    is( $m->current_entry->name, '.', 'child directory starts at dot entry' );
+    ok( defined find_index( $m->entries, 'nested.txt' ),
+        'child directory listing includes nested file' );
 };
 
 subtest 'enter_current returns file for regular file' => sub {
@@ -457,6 +459,7 @@ subtest 'copy_marked_or_current_to copies current file when nothing marked' =>
     write_file( $src, 'one-content\n' );
 
     my $m      = Deed::Model->new( cwd => $src_dir );
+    set_cursor_to_name( $m, 'one.txt' );
     my $copied = $m->copy_marked_or_current_to($dst_dir);
 
     is( scalar(@$copied), 1, 'one file copied' );
@@ -495,6 +498,7 @@ subtest 'rename_marked_or_current_to renames current file' => sub {
     write_file( p( $src_dir, 'old.txt' ), 'old' );
 
     my $m       = Deed::Model->new( cwd => $src_dir );
+    set_cursor_to_name( $m, 'old.txt' );
     my $renamed = $m->rename_marked_or_current_to( p( $src_dir, 'new.txt' ) );
 
     is( scalar(@$renamed), 1, 'one file renamed' );
@@ -553,7 +557,7 @@ subtest 'delete_flagged_entries deletes flagged files and reloads' => sub {
     ok( !-e p( $del_root, 'drop.txt' ), 'flagged file removed' );
     ok( -e p( $del_root,  'keep.txt' ), 'unflagged file preserved' );
     is_deeply( names( $m->entries ),
-        ['keep.txt'], 'model reloaded after deletion' );
+        [ '.', '..', 'keep.txt' ], 'model reloaded after deletion' );
 };
 
 subtest 'reload preserves marks and delete flags for surviving entries' => sub {
@@ -848,8 +852,8 @@ subtest 'app dispatch uses ctrl-o after parent navigation' => sub {
 
     $app->_dispatch('ctrl-o');
     is( $m->cwd, $dir_a, 'ctrl-o returns to the child directory' );
-    is( $m->current_entry->name, 'nested.txt',
-        'ctrl-o restores the selected entry in the child directory' );
+    is( $m->current_entry->name, '.',
+        'ctrl-o restores the prior dot entry in the child directory' );
 };
 
 subtest 'app dispatch reports when ctrl-o has no older jump location' => sub {
@@ -962,6 +966,7 @@ subtest 'app dispatch uses uppercase C for copy' => sub {
     write_file( p( $src_dir, 'copyme.txt' ), 'payload' );
 
     my $app = new_app($src_dir);
+    set_cursor_to_name( $app->{model}, 'copyme.txt' );
 
     no warnings 'redefine';
     local *Deed::Input::prompt_line = sub { return $dst_dir; };
@@ -1088,6 +1093,27 @@ subtest 'app dispatch uses o on the current file when nothing is marked' =>
     );
   };
 
+subtest 'app dispatch uses o on dot and dot-dot entries' => sub {
+    my $app = new_app($dir_a);
+    my $m   = $app->{model};
+    my @got;
+
+    no warnings 'redefine';
+    local *Deed::App::_open_with_system_app = sub {
+        my ( $self, $paths ) = @_;
+        @got = @$paths;
+        return;
+    };
+
+    set_cursor_to_name( $m, '.' );
+    $app->_dispatch('o');
+    is_deeply( \@got, [$dir_a], 'o on dot opens the current directory path' );
+
+    set_cursor_to_name( $m, '..' );
+    $app->_dispatch('o');
+    is_deeply( \@got, [$root], 'o on dot-dot opens the parent directory path' );
+};
+
 subtest 'app dispatch rejects lowercase c' => sub {
     my $copy_root = tempdir( CLEANUP => 1 );
     my $src_dir   = p( $copy_root, 'src' );
@@ -1163,6 +1189,7 @@ subtest 'app dispatch uses R for rename' => sub {
     write_file( p( $src_dir, 'old.txt' ), 'payload' );
 
     my $app = new_app($src_dir);
+    set_cursor_to_name( $app->{model}, 'old.txt' );
 
     no warnings 'redefine';
     local *Deed::Input::prompt_line = sub { return p( $src_dir, 'new.txt' ) };

@@ -112,6 +112,7 @@ package Deed::FS {
     use warnings;
     use File::Copy qw(copy);
     use File::Spec;
+    use Cwd qw(abs_path);
 
     sub list_dir {
         my ($dir) = @_;
@@ -119,11 +120,14 @@ package Deed::FS {
         my @names = readdir $dh;
         closedir $dh;
 
-        @names = grep { $_ ne '.' && $_ ne '..' } @names;
-
         my @entries;
         for my $name (@names) {
-            my $path = Deed::Util::join_path( $dir, $name );
+            my $path =
+                $name eq '.'
+              ? $dir
+              : $name eq '..'
+              ? Deed::Util::parent_dir($dir)
+              : Deed::Util::join_path( $dir, $name );
             my @l    = lstat($path);
             push @entries,
               Deed::Entry->new(
@@ -137,13 +141,20 @@ package Deed::FS {
         }
 
         @entries = sort {
-                 ( $b->name eq '..' ) <=> ( $a->name eq '..' )
+                 _special_rank( $a->name ) <=> _special_rank( $b->name )
               || $b->is_dir <=> $a->is_dir
               || lc( $a->name ) cmp lc( $b->name )
               || $a->name cmp $b->name
         } @entries;
 
         return \@entries;
+    }
+
+    sub _special_rank {
+        my ($name) = @_;
+        return 0 if $name eq '.';
+        return 1 if $name eq '..';
+        return 2;
     }
 
     sub copy_path {
@@ -896,7 +907,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-"j/k move, Space/Backspace and arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, Ctrl-O jump back, gg top, G bottom, gr refresh, gp goto path, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R/gp, q quit"
+"j/k move, Space/Backspace and arrows alias movement, . and .. shown, RET edit, o system-open, Ctrl-B/Ctrl-F page, Ctrl-O jump back, gg top, G bottom, gr refresh, gp goto path, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R/gp, q quit"
         );
         $self->_draw;
 
@@ -1368,7 +1379,8 @@ similar historical programs of that name. It also takes inspiration
 from C<vifm>, C<ranger>, and others of that ilk. It shows the current
 directory, lets you move through entries, open files in your editor,
 copy or rename selections, create directories, and flag items for
-deletion.
+deletion. The listing includes C<.> and C<..> so you can act on the
+current or parent directory directly, including with C<o>.
 
 If the I<DIRECTORY> argument is omitted, C<deed> starts in the
 current working directory.  While you browse, C<deed> changes its
@@ -1400,7 +1412,9 @@ or C<vi>.
 =item * C<o>
 
 Open marked entries, or the current entry if nothing is marked, in the
-system default application.
+system default application. Because C<.> and C<..> are shown in the
+listing, you can use C<o> on them to open the current or parent
+directory.
 
 =item * C<Ctrl-F> / C<Ctrl-B>
 

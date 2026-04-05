@@ -623,6 +623,17 @@ subtest 'app dispatch keeps arrow movement as temporary aliases' => sub {
     is( $m->cursor, 0, 'up arrow moves backward' );
 };
 
+subtest 'app dispatch uses space and backspace as movement aliases' => sub {
+    my $app = new_app($root);
+    my $m   = $app->{model};
+
+    $app->_dispatch(' ');
+    is( $m->cursor, 1, 'space moves forward' );
+
+    $app->_dispatch('backspace');
+    is( $m->cursor, 0, 'backspace moves backward' );
+};
+
 subtest 'app dispatch uses gg for top and G for bottom of listing' => sub {
     my $page_root = tempdir( CLEANUP => 1 );
     for my $i ( 1 .. 30 ) {

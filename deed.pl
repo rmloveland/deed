@@ -896,7 +896,7 @@ package Deed::App {
         ReadMode('raw');
         $self->_resize;
         $self->{model}->set_message(
-"j/k move, arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, Ctrl-O jump back, gg top, G bottom, gr refresh, gp goto path, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R/gp, q quit"
+"j/k move, Space/Backspace and arrows alias movement, RET edit, o system-open, Ctrl-B/Ctrl-F page, Ctrl-O jump back, gg top, G bottom, gr refresh, gp goto path, ^ parent, / search, n next match, m/u/U/t marks, ! shell on marks, d flag delete, x execute, C copy, R rename, + mkdir, Tab completes paths in C/R/gp, q quit"
         );
         $self->_draw;
 
@@ -934,10 +934,10 @@ package Deed::App {
             }
         }
 
-        if ( $k eq 'j' || $k eq 'down' ) {
+        if ( $k eq 'j' || $k eq 'down' || $k eq ' ' ) {
             $m->move_down;
         }
-        elsif ( $k eq 'k' || $k eq 'up' ) {
+        elsif ( $k eq 'k' || $k eq 'up' || $k eq 'backspace' ) {
             $m->move_up;
         }
         elsif ( $k eq 'ctrl-f' || $k eq 'pagedown' ) {

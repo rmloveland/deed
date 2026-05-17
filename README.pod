@@ -13,7 +13,8 @@ similar historical programs of that name. It also takes inspiration
 from C<vifm>, C<ranger>, and others of that ilk. It shows the current
 directory, lets you move through entries, open files in your editor,
 copy or rename selections, create directories, and flag items for
-deletion.
+deletion. The listing includes C<.> and C<..> so you can act on the
+current or parent directory directly, including with C<o>.
 
 If the I<DIRECTORY> argument is omitted, C<deed> starts in the
 current working directory.  While you browse, C<deed> changes its
@@ -45,11 +46,25 @@ or C<vi>.
 =item * C<o>
 
 Open marked entries, or the current entry if nothing is marked, in the
-system default application.
+system default application. Because C<.> and C<..> are shown in the
+listing, you can use C<o> on them to open the current or parent
+directory.
 
 =item * C<Ctrl-F> / C<Ctrl-B>
 
 Page down or page up.
+
+=item * C<Ctrl-O>
+
+Jump back to an older point in the jump list.
+
+=item * C<gg> / C<G>
+
+Jump to the first or last entry in the listing.
+
+=item * C<gr> / C<gp>
+
+Refresh the listing or jump to a path.
 
 =item * C<^>
 
@@ -80,11 +95,12 @@ Flag the current entry for deletion, then execute flagged deletions.
 
 =item * C<C>, C<R>, C<+>
 
-Copy, rename, or create a directory.
+Copy, rename, or create a directory. In the copy and rename prompts,
+press C<Tab> to complete pathnames.
 
-=item * C<g>, C<q>
+=item * C<q>
 
-Refresh the listing or quit.
+Quit.
 
 =back
 
@@ -126,3 +142,4 @@ This software is copyright (c) 2026 by Rich Loveland
 This is free software; you can redistribute it and/or modify it
 under the same terms as the Perl 5 programming language system
 itself.
+

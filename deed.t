@@ -316,6 +316,20 @@ subtest 'prompt_line still returns the default on empty enter' => sub {
         $root, 'empty enter keeps default value' );
 };
 
+subtest 'prompt_yes_no cancels on esc even after typed input' => sub {
+    my @keys = ( 'y', 'esc' );
+
+    no warnings 'redefine';
+    local *Deed::Input::read_key = sub { return shift @keys };
+
+    my $output = '';
+    open my $stdout, '>', \$output or die "open scalar stdout: $!";
+    local *STDOUT = $stdout;
+
+    my $result = Deed::Input::prompt_yes_no('Delete 1 item(s)?');
+    ok( !defined $result, 'esc cancels yes/no prompt after typed input' );
+};
+
 subtest 'complete_path fills in a unique directory match and keeps slash' =>
   sub {
     my $completion_root = tempdir( CLEANUP => 1 );
@@ -1253,11 +1267,10 @@ subtest 'prompt_line bottom positioning is preserved on esc cancellation' =>
   };
 
 subtest 'prompt_yes_no positions at bottom row when rows arg is given' => sub {
-    no warnings qw(redefine once);
-    local *Deed::Input::ReadMode = sub { return };
+    my @keys = ( 'y', 'enter' );
 
-    local *STDIN;
-    open STDIN, '<', \ "y\n" or die "open scalar stdin: $!";
+    no warnings 'redefine';
+    local *Deed::Input::read_key = sub { return shift @keys };
 
     my $output = '';
     open my $stdout, '>', \$output or die "open scalar stdout: $!";

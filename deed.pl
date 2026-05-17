@@ -865,7 +865,6 @@ package Deed::Input {
     sub prompt_yes_no {
         my ( $prompt, %args ) = @_;
         my $rows = $args{rows};
-        ReadMode('restore');
         print "\e[?25h";
         if ( defined $rows && $rows > 0 ) {
             print "\e[${rows};1H\e[2K";
@@ -873,11 +872,40 @@ package Deed::Input {
         else {
             print "\n";
         }
-        print "$prompt [y/N]: ";
-        my $line = <STDIN>;
-        chomp $line if defined $line;
-        ReadMode('raw');
-        return defined($line) && lc($line) eq 'y';
+
+        my $line   = '';
+        my $render = sub {
+            print "\r\e[2K$prompt [y/N]: $line";
+        };
+
+        $render->();
+
+        while (1) {
+            my $k = read_key();
+            next unless defined $k;
+
+            if ( $k eq 'enter' ) {
+                print "\n";
+                return length($line) && lc($line) eq 'y';
+            }
+
+            if ( $k eq 'esc' ) {
+                print "\n";
+                return undef;
+            }
+
+            if ( $k eq 'backspace' ) {
+                chop $line if length $line;
+                $render->();
+                next;
+            }
+
+            next unless length($k) == 1;
+            next if ord($k) < 32 || ord($k) == 127;
+
+            $line .= $k;
+            $render->();
+        }
     }
 }
 
